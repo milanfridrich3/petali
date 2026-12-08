@@ -7,7 +7,7 @@ import { normalizeEmail } from '../../lib/email';
 import { AppError, badRequest, conflict } from '../../lib/errors';
 import { generatePetaliId } from '../../lib/petali-id';
 import type { Logger } from '../../lib/logger';
-import { toUserDto, type UserRow } from '../account/dto';
+import { type UserRow } from '../account/dto';
 import type { PasswordHasher } from './passwords';
 import type { AuthResult, AuthService, ClientInfo } from './service';
 
@@ -141,7 +141,7 @@ export function createGoogleAuth(deps: { pool: Pool; auth: AuthService; hasher: 
               const randomPassword = randomBytes(32).toString('base64url');
               const hash = await hasher.hash(randomPassword);
               const ins = await tx.query<UserRow>(
-                `INSERT INTO users (petali_id, email, email_normalized, password_hash, password_usable, display_name, email_verified_at) VALUES ($1,$2,$3,$4,false,$5,$6) RETURNING *`,
+                `INSERT INTO users (petali_id, email, email_normalized, password_hash, password_usable, display_name, email_verified_at, dob_required) VALUES ($1,$2,$3,$4,false,$5,$6,true) RETURNING *`,
                 [generatePetaliId(), identity.email, normalized, hash, identity.name, new Date(now())]);
               user = ins.rows[0] as UserRow;
               await tx.query('INSERT INTO account_settings (user_id) VALUES ($1)', [user.id]);
@@ -151,7 +151,7 @@ export function createGoogleAuth(deps: { pool: Pool; auth: AuthService; hasher: 
           }
           const bundle = await auth.createSession(tx, user, client, deviceLabel);
           await auth.recordEvent(tx, user.id, isNew ? 'register' : 'login', client, bundle.sessionId, isNew ? 'google' : linkedExisting ? 'google (linked)' : 'google');
-          return { user: toUserDto(user), tokens: bundle, isNewAccount: isNew, linkedExisting };
+          return { user: auth.userDto(user), tokens: bundle, isNewAccount: isNew, linkedExisting };
         });
       } catch (err) {
         // A concurrent first sign-in with the same Google identity or the same email: run the decision again, it now finds the row.

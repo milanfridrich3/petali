@@ -11,5 +11,6 @@ export async function runMaintenance(pool: Pool): Promise<{ events: number; sess
   const oldInv = (await pool.query(`DELETE FROM family_invitations WHERE status <> 'pending' AND responded_at < now() - interval '90 days'`)).rowCount ?? 0;
   const oldTr = (await pool.query(`DELETE FROM family_device_transfers WHERE status <> 'pending' AND responded_at < now() - interval '90 days'`)).rowCount ?? 0;
   const oldAudit = (await pool.query(`DELETE FROM family_audit_log WHERE created_at < now() - interval '400 days'`)).rowCount ?? 0;
+  await pool.query(`DELETE FROM account_deletions WHERE deleted_at < now() - interval '12 months'`);     // anonymous deletion tombstones: kept 12 months
   return { family: fam + tr + oldInv + oldTr + oldAudit, events: events.rowCount ?? 0, sessions: sessions.rowCount ?? 0, throttles: throttles.rowCount ?? 0 };
 }

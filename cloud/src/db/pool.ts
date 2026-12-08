@@ -11,7 +11,7 @@ export function createPool(config: Pick<Config, 'databaseUrl' | 'databaseSsl' | 
     ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
     max: config.dbPoolMax,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 10_000,          // a suspended serverless database can need several seconds to wake: wait for it instead of failing at once
     statement_timeout: 15_000,
     ...extra,
   });

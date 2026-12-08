@@ -185,12 +185,12 @@ describe('accounts created before the enforcement date are never locked out', ()
 describe('unconfigured server (the current production state) and enforcement off', () => {
   let env: TestEnv; before(async () => { env = await createTestEnv(); }); after(async () => { await env.close(); });
   it('registration says plainly that no email was sent, and nothing is blocked while enforcement is off', async () => {
-    const r = await env.call('POST', '/v1/auth/register', { body: { email: 'plain@example.com', password: 'abc123!' } });
+    const r = await env.call('POST', '/v1/auth/register', { body: { email: 'plain@example.com', password: 'abc123!', dateOfBirth: '1990-01-01' } });
     assert.equal(r.status, 201); assert.deepEqual(r.json.emailVerification, { sent: false, required: false, reason: 'not_configured' });
     assert.notEqual((await env.call('GET', '/v1/devices', { token: r.json.tokens.accessToken })).status, 403);
     const rs = await env.call('POST', '/v1/auth/resend-verification', { token: r.json.tokens.accessToken, body: {} }); assert.equal(rs.status, 503); assert.equal(rs.json.error.code, 'email_not_configured');
   });
-  it('the health endpoint reports the 1.6.0 service version', async () => { assert.equal((await env.call('GET', '/v1/health')).json.serviceVersion, '1.6.0'); });
+  it('the health endpoint reports the 1.7.0 service version', async () => { assert.equal((await env.call('GET', '/v1/health')).json.serviceVersion, '1.7.0'); });
 });
 
 describe('GET /v1/web/appearance (the desktop night schedule for Petali ID "Automatic")', () => {

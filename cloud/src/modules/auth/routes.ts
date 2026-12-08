@@ -15,7 +15,8 @@ const noControlChars = (s: string) => !/[\u0000-\u001f\u007f]/.test(s);
 const deviceLabel = z.string().trim().min(1).max(80).refine(noControlChars, 'Invalid characters.');
 export const displayNameField = z.string().trim().min(1, 'Required').max(50).refine(noControlChars, 'Invalid characters.');
 
-const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, displayName: displayNameField.optional(), deviceLabel: deviceLabel.optional() });
+export const dateOfBirthField = z.string().trim().min(8, 'Required').max(10);
+const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, dateOfBirth: dateOfBirthField.optional(), displayName: displayNameField.optional(), deviceLabel: deviceLabel.optional() });
 const loginSchema = z.strictObject({ email: emailField, password: loginPasswordField, deviceLabel: deviceLabel.optional() });
 const refreshSchema = z.strictObject({ refreshToken: z.string().min(10).max(200), nextRefreshToken: z.string().min(10).max(200).optional() });
 const logoutSchema = z.strictObject({ refreshToken: z.string().min(1).max(200).optional() });

@@ -59,10 +59,13 @@ export function authView(ctx, { mode, next, search }) {
   const reg = mode === 'register';
   const msg = h('p', { class: 'form-error', role: 'alert', hidden: true });
   const gReason = search && search.get ? search.get('google') : null;
-  const notice = ctx.session.state().reason === 'session_ended' ? h('p', { class: 'banner banner-warn', text: 'Your session has ended. Please sign in again.' }) : null;
+  const notice = ctx.session.state().reason === 'session_ended' ? h('p', { class: 'banner banner-warn', text: 'Your session has ended. Please sign in again.' })
+    : ctx.session.state().reason === 'account_deleted' ? h('p', { class: 'banner', role: 'status', text: 'Your account was deleted. Everything stored in Petali Cloud for it has been erased.' }) : null;
   const email = h('input', { id: 'email', name: 'email', type: 'email', autocomplete: 'email', required: true, inputmode: 'email', autocapitalize: 'none', spellcheck: 'false' });
   const password = h('input', { id: 'password', name: 'password', type: 'password', autocomplete: reg ? 'new-password' : 'current-password', required: true, minlength: reg ? PASSWORD_MIN : 1 });
   const name = reg ? h('input', { id: 'displayName', name: 'displayName', type: 'text', autocomplete: 'nickname', maxlength: 50 }) : null;
+  // Date of birth (Petali 1.7.0): the server classifies the account from it and never returns it. Plain YYYY-MM-DD, not in the future.
+  const dob = reg ? h('input', { id: 'dateOfBirth', name: 'dateOfBirth', type: 'date', autocomplete: 'bday', required: true, min: '1900-01-01', max: new Date().toISOString().slice(0, 10) }) : null;
   const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, reg ? 'Create account' : 'Sign in');
   const field = (label, input, hint) => h('div', { class: 'field' }, h('label', { for: input.id, text: label }), input, hint ? h('small', { text: hint }) : null);
   const form = h('form', { novalidate: true, onsubmit: async (e) => {
@@ -71,7 +74,7 @@ export function authView(ctx, { mode, next, search }) {
     if (reg) { const bad = passwordProblem(password.value); if (bad) { msg.textContent = bad; msg.hidden = false; password.setAttribute('aria-invalid', 'true'); password.focus(); return; } password.removeAttribute('aria-invalid'); }
     submit.disabled = true; submit.textContent = 'Please wait…';
     try {
-      if (reg) await ctx.session.register(email.value.trim(), password.value, name && name.value.trim() ? name.value.trim() : undefined);
+      if (reg) await ctx.session.register(email.value.trim(), password.value, name && name.value.trim() ? name.value.trim() : undefined, dob ? dob.value : undefined);
       else await ctx.session.login(email.value.trim(), password.value);
     }
     catch (err) {
@@ -79,7 +82,7 @@ export function authView(ctx, { mode, next, search }) {
       msg.textContent = text; msg.hidden = false; submit.disabled = false; submit.textContent = reg ? 'Create account' : 'Sign in'; password.value = ''; password.focus();
     }
   } },
-  field('Email', email), reg ? field('Name (optional)', name) : null, field('Password', password, reg ? PASSWORD_HINT : null), msg, submit);
+  field('Email', email), reg ? field('Name (optional)', name) : null, reg ? field('Date of birth', dob, 'Only used to decide whether the account needs a parent\u2019s approval. It is never shown anywhere.') : null, field('Password', password, reg ? PASSWORD_HINT : null), msg, submit);
   const q = next && next !== BASE ? `?next=${encodeURIComponent(next)}` : '';
   const gMsg = h('p', { class: 'g-error', role: 'alert', hidden: !gReason || !GOOGLE_REASONS[gReason], text: (gReason && GOOGLE_REASONS[gReason]) || '' });
   const showG = (t) => { gMsg.textContent = t; gMsg.hidden = !t; };
@@ -87,6 +90,7 @@ export function authView(ctx, { mode, next, search }) {
   if (gReason) { try { history.replaceState({}, '', `${BASE}/${reg ? 'register' : 'login'}${q}`); } catch { /* not important */ } }
   wrap.append(h('div', { class: 'auth-card' }, h('div', { class: 'auth-brand' }, brandMark('lg'), 'petali'), h('h1', { text: reg ? 'Create your Petali ID' : 'Welcome back' }),
     h('p', { class: 'intro', text: reg ? 'One account for every computer you run Petali on - your plant and history, from any browser.' : 'Sign in to see your computers, your plant and your history.' }), notice, google, form,
+    reg ? h('p', { class: 'legal-note muted small' }, 'By creating an account you agree to the ', h('a', { href: '/terms', target: '_blank', rel: 'noopener', text: 'Terms of Service' }), ' and acknowledge the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener', text: 'Privacy Policy' }), '.') : null,
     h('p', { class: 'switch muted' }, reg ? 'Already have an account? ' : 'New to Petali? ', h('a', { href: `${BASE}/${reg ? 'login' : 'register'}${q}`, text: reg ? 'Sign in' : 'Create an account' })),
     h('p', { class: 'back-link muted' }, h('a', { href: '/', text: '← Back to the Petali website' }))));
   setTimeout(() => email.focus(), 0);

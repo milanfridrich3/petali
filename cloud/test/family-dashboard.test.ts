@@ -363,7 +363,7 @@ describe('family dashboard: what the API never does', () => {
   });
 
   it('needs no migration: the schema version is still the Stage 1 one', async () => {
-    const v = (await env.pool.query('SELECT max(version)::int AS v FROM schema_migrations')).rows[0]; assert.equal(v.v, 6);
+    const v = (await env.pool.query('SELECT max(version)::int AS v FROM schema_migrations')).rows[0]; assert.equal(v.v, 9);   // 9: 0009_alex (additive) is the newest migration
   });
 });
 

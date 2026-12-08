@@ -75,28 +75,25 @@ Petali also supports **Day mode** and **Night mode**, so the app fits the look o
 
 <br>
 
-## Long-term insights
+## Statistics
 
-Not just right now — the full picture over time. Petali quietly keeps a history running in the background, so trends are just as easy to read as your plant's current mood.
+Not just right now — the full picture over time. Petali keeps a local history of how you use your PC, so you can look back at days, weeks and months. It stays on your computer.
 
-- **Today** — daily summary of how your machine's load and temperature moved through the day
-- **This week** — weekly trends, spotting the days your PC works hardest
-- **Over time** — long-term history of thermals and usage patterns across weeks and months
+- **Overview** — active work per day, for today, 7, 30, 90 days or a year
+- **Apps** — time per app and category (you can change categories or turn app tracking off; window titles and screen content are never recorded)
+- **Hardware, history and reports** — average and peak load and temperatures, performance history charts, daily, weekly and monthly reports
 
 <br>
 
 ## Fully customizable
 
-Two zones, one drag. Your layout saves automatically, and you can always reset it back to default.
-
-| Zone | | Widgets |
-|---|---|---|
-| **Zone A** | visible right away | Time · CPU load · CPU temperature |
-| **Zone B** | expandable panel | RAM · SSD · GPU temperature · Fan speed |
+Add, remove, move and resize widgets (plant, PC usage, CPU, GPU, RAM, storage, temperatures, battery, network, active apps, device health and more). Your layout saves automatically, and you can always restore the default.
 
 <br>
 
 ## Download
+
+Installed Petali checks for new versions and asks before downloading or installing anything (Settings → Updates). Details for maintainers: `app/UPDATES.md`, release checklist `app/RELEASING.md`.
 
 Setup takes less than a minute. Petali runs quietly in the background and speaks up only when it matters — and that's just the start, there's a lot more waiting inside!
 

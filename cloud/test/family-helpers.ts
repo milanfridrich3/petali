@@ -34,11 +34,13 @@ export async function join(env: TestEnv, owner: User, who: User, role: 'parent' 
   assert.equal(acc.status, 200, acc.text);
   return acc.json.me.memberId as string;
 }
-export async function setup(env: TestEnv, children = 1, parents = 0) {
+export async function setup(env: TestEnv, children = 1, parents = 0, teenKids = false) {
   const owner = await user(env); const fam = await createFamily(env, owner);
   const kids: { u: User; memberId: string }[] = []; const pars: { u: User; memberId: string }[] = [];
   for (let i = 0; i < parents; i += 1) { const u = await user(env); pars.push({ u, memberId: await join(env, owner, u, 'parent') }); }
-  for (let i = 0; i < children; i += 1) { const u = await user(env); kids.push({ u, memberId: await join(env, owner, u, 'child') }); }
+  // teenKids: the children are 16 (no consent step). Parental rules can only be set for non-adult accounts, so the wellbeing tests use this; other tests keep adult-age children (they may be promoted to parent).
+  const teen = new Date(env.clock.now); teen.setUTCFullYear(teen.getUTCFullYear() - 16); const teenDob = teen.toISOString().slice(0, 10);
+  for (let i = 0; i < children; i += 1) { const u = await user(env, teenKids ? { dateOfBirth: teenDob } : {}); kids.push({ u, memberId: await join(env, owner, u, 'child') }); }
   return { owner, ownerMemberId: fam.me.memberId, familyId: fam.family.id, kids, pars };
 }
 export async function device(env: TestEnv, u: User, name = 'PC'): Promise<{ id: string; clientDeviceId: string; epoch: number }> {

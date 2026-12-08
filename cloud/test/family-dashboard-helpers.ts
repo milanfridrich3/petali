@@ -35,8 +35,8 @@ export const ALL_SHARED = { screenTime: true, usageHistory: true, appUsage: true
 
 export type Fam = Awaited<ReturnType<typeof family>>;
 // owner (parent) + two children (A and B), every one with one linked computer
-export async function family(env: TestEnv, opts: { parents?: number; children?: number } = {}) {
-  const base = await setup(env, opts.children ?? 2, opts.parents ?? 0);
+export async function family(env: TestEnv, opts: { parents?: number; children?: number; teens?: boolean } = {}) {
+  const base = await setup(env, opts.children ?? 2, opts.parents ?? 0, opts.teens === true);
   const ownerDev = await device(env, base.owner, 'Owner PC'); await linkDevice(env, base.owner, ownerDev.id);
   const kids: { u: User; memberId: string; dev: string }[] = [];
   for (const k of base.kids) { const d = await device(env, k.u, 'Kid PC'); await linkDevice(env, k.u, d.id); kids.push({ ...k, dev: d.id }); }

@@ -286,18 +286,25 @@
   .collapse-row.open .chev{transform:rotate(-135deg);}
   .adv-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:12px;}
   @media (max-width:760px){.adv-grid{grid-template-columns:repeat(1,1fr);}}
-  .trends-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:18px 20px;margin-top:12px;}
-  .stage.night .trends-card{background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.1);}
-  .stage.night .trend-chart line{stroke:rgba(255,255,255,0.14);}
-  .stage.night .trends-legend{color:rgba(238,242,236,0.65);}
-  .stage.night .trends-empty{color:rgba(238,242,236,0.65);}
-  .trends-legend{display:flex;gap:16px;flex-wrap:wrap;font-family:var(--mono);font-size:0.72rem;color:var(--ink-soft);margin-bottom:10px;}
-  .trends-legend span{display:inline-flex;align-items:center;gap:6px;}
-  .trends-legend i{width:9px;height:9px;border-radius:3px;display:inline-block;}
-  .trend-chart{width:100%;height:120px;display:block;}
-  .trend-chart line{stroke:var(--card-border);stroke-width:1;}
-  .trend-chart polyline{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;}
-  .trends-empty{color:var(--ink-soft);font-size:0.85rem;text-align:center;padding:22px 0;}
+  .sd-card{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:16px 18px;margin-top:12px;text-align:left;}
+  .stage.night .sd-card{background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.1);}
+  .sd-bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;margin-bottom:12px;}
+  .sd-tabs,.sd-ranges{display:inline-flex;gap:4px;flex-wrap:wrap;}
+  .sd-tabs button,.sd-ranges button{font:inherit;font-size:0.78rem;font-weight:600;padding:6px 12px;border-radius:100px;border:1px solid var(--card-border);background:transparent;color:inherit;cursor:pointer;min-height:32px;}
+  .sd-tabs button[aria-selected="true"],.sd-ranges button[aria-pressed="true"]{background:var(--leaf-dark);border-color:var(--leaf-dark);color:#fff;}
+  .sd-tabs button:focus-visible,.sd-ranges button:focus-visible{outline:2px solid var(--leaf-dark);outline-offset:2px;}
+  .sd-big{font-size:1.6rem;font-weight:700;line-height:1.1;}
+  .sd-sub{font-family:var(--mono);font-size:0.72rem;color:var(--ink-soft);margin-top:2px;}
+  .stage.night .sd-sub,.stage.night .sd-note,.stage.night .sd-row span:first-child{color:rgba(238,242,236,0.65);}
+  .sd-chart{height:70px;display:flex;align-items:flex-end;gap:3px;margin:14px 0 4px;}
+  .sd-chart b{flex:1;min-width:2px;background:var(--leaf);border-radius:3px 3px 0 0;display:block;}
+  .sd-chart b:nth-child(3n){background:var(--leaf-dark);}
+  .sd-row{display:flex;justify-content:space-between;gap:12px;font-size:0.85rem;padding:6px 0;border-top:1px solid var(--card-border);}
+  .sd-row:first-of-type{border-top:0;}
+  .sd-row span:first-child{color:var(--ink-soft);}
+  .sd-meter{height:5px;border-radius:4px;background:var(--card-border);margin:3px 0 0;overflow:hidden;}
+  .sd-meter i{display:block;height:100%;background:var(--leaf);}
+  .sd-note{font-size:0.74rem;color:var(--ink-soft);margin-top:12px;line-height:1.5;}
   .bar-track{height:6px;border-radius:4px;background:rgba(29,51,40,0.08);margin-top:12px;overflow:hidden;}
   .stage.night .bar-track{background:rgba(255,255,255,0.12);}
   .bar-fill{height:100%;border-radius:4px;background:var(--leaf-dark);transition:width .5s ease, background .5s ease;}
@@ -438,7 +445,7 @@
       <a href="#how-it-works">How it works</a>
       <a href="#plants">Plant types</a>
       <a href="#metrics">Metrics</a>
-      <a href="#insights">Insights</a>
+      <a href="#statistics">Statistics</a>
       <a href="feedback.html">Feedback</a>
       <a href="/support">Support</a>
       <a href="/id/" class="nav-id" id="navPetaliId" aria-label="Petali ID: open your account"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.25" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="9.6" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.4 18.2c1.2-2.5 3.2-3.7 5.6-3.7s4.4 1.2 5.6 3.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Petali ID</span></a>
@@ -559,9 +566,24 @@
             </div>
           </div>
 
-          <button type="button" class="collapse-row soft-flip" id="trendsToggle" aria-expanded="false" aria-controls="trendsPanel" style="padding-top:4px;">Long-term trends <span class="chev"></span></button>
-          <div class="expand-row" id="trendsPanel">
-            <div class="trends-card" id="trendsCard"></div>
+          <button type="button" class="collapse-row soft-flip" id="statsToggle" aria-expanded="false" aria-controls="statsPanel" style="padding-top:4px;">Statistics <span class="chev"></span></button>
+          <div class="expand-row" id="statsPanel">
+            <div class="sd-card" id="statsDemo">
+              <div class="sd-bar">
+                <div class="sd-tabs" role="tablist" aria-label="Statistics sections">
+                  <button type="button" role="tab" data-tab="overview" aria-selected="true">Overview</button>
+                  <button type="button" role="tab" data-tab="apps" aria-selected="false">Apps</button>
+                  <button type="button" role="tab" data-tab="hardware" aria-selected="false">Hardware</button>
+                </div>
+                <div class="sd-ranges" role="group" aria-label="Time range">
+                  <button type="button" data-range="today" aria-pressed="false">Today</button>
+                  <button type="button" data-range="7d" aria-pressed="true">7 days</button>
+                  <button type="button" data-range="30d" aria-pressed="false">30 days</button>
+                </div>
+              </div>
+              <div id="statsBody" aria-live="polite"></div>
+              <p class="sd-note">Demo data made up for this page. In the app, Statistics are built from your own PC and stay on it.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -693,31 +715,32 @@
   </div>
 </section>
 
-<section id="insights">
+<section id="statistics">
+  <span id="insights" aria-hidden="true"></span>
   <div class="wrap">
     <div class="section-head reveal">
-      <div class="eyebrow">Long-term insights</div>
+      <div class="eyebrow">Statistics</div>
       <h2>Not just right now — the full picture over time</h2>
-      <p>Petali quietly keeps a history running in the background, so trends are just as easy to read as your plant's current mood.</p>
+      <p>Petali keeps a local history of how you use your PC, so you can look back at days, weeks and months. It stays on your computer.</p>
     </div>
     <div class="grid-3">
       <div class="card insight-card reveal">
-        <div class="tag">Today</div>
-        <h3>Daily summary</h3>
+        <div class="tag">Overview</div>
+        <h3>Active work</h3>
         <div class="mini-chart"><b style="--h:30%"></b><b style="--h:55%"></b><b style="--h:40%"></b><b style="--h:70%"></b><b style="--h:35%"></b><b style="--h:60%"></b><b style="--h:48%"></b></div>
-        <p>A quick look at how your machine's load and temperature moved through the day.</p>
+        <p>How long you were actually at your PC, by day, for today, 7, 30, 90 days or a year. Time while the PC is locked or asleep is not counted.</p>
       </div>
       <div class="card insight-card reveal">
-        <div class="tag">This week</div>
-        <h3>Weekly trends</h3>
+        <div class="tag">Apps</div>
+        <h3>Time per app and category</h3>
         <div class="mini-chart"><b style="--h:45%"></b><b style="--h:38%"></b><b style="--h:65%"></b><b style="--h:80%"></b><b style="--h:50%"></b><b style="--h:42%"></b><b style="--h:58%"></b></div>
-        <p>Spot the days your PC works hardest, and the ones it gets to rest.</p>
+        <p>Which programs you use most, grouped into categories you can change. App tracking can be turned off at any time; Petali never records window titles or what is on screen.</p>
       </div>
       <div class="card insight-card reveal">
-        <div class="tag">Over time</div>
-        <h3>Long-term history</h3>
+        <div class="tag">Hardware, history &amp; reports</div>
+        <h3>Load, temperatures and reports</h3>
         <div class="mini-chart"><b style="--h:25%"></b><b style="--h:48%"></b><b style="--h:33%"></b><b style="--h:60%"></b><b style="--h:52%"></b><b style="--h:70%"></b><b style="--h:44%"></b></div>
-        <p>Watch thermals and usage patterns build up across weeks and months — before small issues become big ones.</p>
+        <p>Average and peak values over time, performance history charts and daily, weekly and monthly reports. Values your PC cannot report are shown as unavailable, never as zero.</p>
       </div>
     </div>
   </div>
@@ -727,24 +750,24 @@
   <div class="wrap">
     <div class="section-head reveal">
       <div class="eyebrow">Fully customizable</div>
-      <h2>Arrange your widgets exactly how you like</h2>
-      <p>Two zones, one drag. Your layout saves automatically, and you can always reset it back to default.</p>
+      <h2>Build the dashboard you want</h2>
+      <p>Add, remove, move and resize widgets. Your layout is saved automatically, and you can always restore the default.</p>
     </div>
     <div class="zones">
       <div class="zone-card reveal">
-        <div class="zone-label">Zone A · visible right away</div>
-        <h3>Three main blocks</h3>
-        <p style="color:var(--ink-soft);font-size:0.92rem;">Shown right under the plant every time you open the app.</p>
+        <div class="zone-label">Your PC</div>
+        <h3>Widgets for what you watch</h3>
+        <p style="color:var(--ink-soft);font-size:0.92rem;">Pick the ones you care about. Sensors your computer does not provide are shown honestly as unavailable.</p>
         <div class="chip-list">
-          <span class="chip">Time</span><span class="chip">CPU load</span><span class="chip">CPU temperature</span>
+          <span class="chip">Plant</span><span class="chip">PC usage</span><span class="chip">CPU</span><span class="chip">CPU &amp; GPU temperature</span><span class="chip">GPU</span><span class="chip">RAM</span><span class="chip">Storage</span><span class="chip">Fan speed</span>
         </div>
       </div>
       <div class="zone-card reveal">
-        <div class="zone-label">Zone B · expandable panel</div>
-        <h3>Advanced parameters</h3>
-        <p style="color:var(--ink-soft);font-size:0.92rem;">Slides out with a click when you want to see more.</p>
+        <div class="zone-label">Status</div>
+        <h3>Health and activity</h3>
+        <p style="color:var(--ink-soft);font-size:0.92rem;">Know when something needs attention, with notifications you can switch off.</p>
         <div class="chip-list">
-          <span class="chip">RAM</span><span class="chip">SSD</span><span class="chip">GPU temperature</span><span class="chip">Fan speed</span>
+          <span class="chip">Battery</span><span class="chip">Network</span><span class="chip">Performance</span><span class="chip">Active apps</span><span class="chip">Computer status</span><span class="chip">Device health</span><span class="chip">Sensors</span>
         </div>
       </div>
     </div>
@@ -761,6 +784,7 @@
       <a class="btn only-desktop" href="https://github.com/milanfridrich3/petali/releases/latest/download/Petali_Setup.exe"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:2px"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg> Download Petali</a>
       <a class="btn btn-lite only-desktop" href="https://github.com/milanfridrich3/petali/releases/latest/download/Petali_Setup_Lite.exe">Download Petali Lite</a>
       <div class="req only-desktop">Windows 10/11 · ~100 MB installer · no account required</div>
+      <div class="req only-desktop">Updates: Petali checks for new versions and asks before downloading or installing anything.</div>
       <div class="req only-desktop lite-note">Petali Lite: Smaller installer · no administrator rights · limited sensor monitoring</div>
 
       <div class="only-mobile">
@@ -775,6 +799,7 @@
   <div class="wrap foot-row">
     <span>Petali — a living companion for your computer</span>
     <a href="/support" style="text-decoration: none;">Support Petali (optional, one-time)</a>
+    <span><a href="/privacy" style="text-decoration: none;">Privacy Policy</a> · <a href="/terms" style="text-decoration: none;">Terms of Service</a></span>
     <span>© 2026 <a href="https://milanfridrich.is-a.dev" style="text-decoration: none;">Milan Fridrich</a></span>
   </div>
 </footer>
@@ -925,11 +950,12 @@
     statFan.textContent = fan;
     statFanBar.style.width = Math.min(100, Math.round(fan/3400*100)) + '%';
 
-    recordTrendSample(cpu, temp, ram);
+    demoLive = { cpu, temp, ram: Math.round(ram/15.7*100), gpu, fan };
+    if(document.getElementById('statsPanel').classList.contains('open')) renderStats();
   }
   slider.addEventListener('input', update);
 
-  // --- Advanced metrics / Long-term trends: interactive collapse ---
+  // --- Advanced metrics / Statistics: interactive collapse ---
   function bindCollapse(toggleId, panelId){
     const toggle = document.getElementById(toggleId);
     const panel = document.getElementById(panelId);
@@ -938,11 +964,11 @@
       panel.classList.toggle('open', open);
       toggle.classList.toggle('open', open);
       toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if(panelId==='trendsPanel' && open) renderTrends();
+      if(panelId==='statsPanel' && open) renderStats();
     });
   }
   bindCollapse('advToggle','advPanel');
-  bindCollapse('trendsToggle','trendsPanel');
+  bindCollapse('statsToggle','statsPanel');
 
   // --- Widget drag-to-reorder, mirroring the desktop app's layout customization ---
   function bindDrag(container){
@@ -967,49 +993,44 @@
   bindDrag(document.getElementById('statGrid'));
   bindDrag(document.getElementById('advGrid'));
 
-  // --- Long-term trends: a lightweight session history built from the slider,
-  // so the preview genuinely demonstrates the app's trend view instead of a
-  // static placeholder. Not persisted — this is a page-local demo, not real data.
-  const trendHistory = { cpu: [], temp: [], ram: [] };
-  const TREND_MAX = 40;
-  let lastTrendSample = 0;
-  function recordTrendSample(cpu, temp, ram){
-    const now = Date.now();
-    if(now - lastTrendSample < 350) return; // throttle while dragging the slider
-    lastTrendSample = now;
-    trendHistory.cpu.push(cpu); trendHistory.temp.push(temp); trendHistory.ram.push(Math.round(ram/15.7*100));
-    if(trendHistory.cpu.length > TREND_MAX){ trendHistory.cpu.shift(); trendHistory.temp.shift(); trendHistory.ram.shift(); }
-    if(document.getElementById('trendsPanel').classList.contains('open')) renderTrends();
-  }
-  function trendLine(values, color, W, H){
-    if(!values || values.length<2) return '';
-    const n = values.length;
-    const pts = values.map((v,i)=>{
-      const x = n>1 ? i/(n-1)*W : 0;
-      const y = H - Math.min(1,Math.max(0,v/100))*H;
-      return x.toFixed(1)+','+y.toFixed(1);
-    }).join(' ');
-    return '<polyline points="'+pts+'" stroke="'+color+'"/>';
-  }
-  function renderTrends(){
-    const card = document.getElementById('trendsCard');
-    if(trendHistory.cpu.length < 4){
-      card.innerHTML = '<div class="trends-empty">Move the slider above to generate a few data points — in the real app this fills in automatically as Petali runs, and is kept between launches.</div>';
-      return;
+  // --- Statistics demo: the same three sections as the app (Overview / Apps / Hardware) and the same ranges,
+  // filled with FIXED, made-up numbers. Nothing here is measured or stored; "Latest" in Hardware follows the slider.
+  let demoLive = { cpu: 18, temp: 34, ram: 62, gpu: 31, fan: 1180 };
+  const statsState = { tab: 'overview', range: '7d' };
+  const SD = {
+    today: { total: '3 h 12 min', sub: 'Active work today', bars: [0,0,0,0,0,0,0,8,35,60,72,40,22,55,80,66,48,30,12,0,0,0,0,0], unit: 'hours of the day',
+      apps: [['Visual Studio Code','Productivity',84],['Chrome','Productivity',52],['Spotify','Entertainment',31],['Discord','Entertainment',14]], cats: [['Productivity',71],['Entertainment',23],['Other',6]],
+      hw: [['CPU load','%',22,81],['CPU temperature','°C',41,67],['RAM in use','%',58,74]] },
+    '7d': { total: '24 h 40 min', sub: 'Active work in 7 days', bars: [52,64,48,71,80,34,22], unit: 'days, oldest first',
+      apps: [['Visual Studio Code','Productivity',612],['Chrome','Productivity',403],['Steam','Games',188],['Spotify','Entertainment',166],['Discord','Entertainment',74]], cats: [['Productivity',58],['Games',14],['Entertainment',22],['Other',6]],
+      hw: [['CPU load','%',24,93],['CPU temperature','°C',43,78],['RAM in use','%',61,86]] },
+    '30d': { total: '98 h 05 min', sub: 'Active work in 30 days', bars: [40,55,62,48,70,30,25,58,66,52,74,81,36,20,49,63,57,69,77,33,28,54,61,59,72,83,38,24,50,65], unit: 'days, oldest first',
+      apps: [['Visual Studio Code','Productivity',2410],['Chrome','Productivity',1630],['Steam','Games',902],['Spotify','Entertainment',655],['Discord','Entertainment',301]], cats: [['Productivity',61],['Games',15],['Entertainment',18],['Other',6]],
+      hw: [['CPU load','%',23,97],['CPU temperature','°C',42,82],['RAM in use','%',60,91]] }
+  };
+  const fmtMin = (m)=> m>=60 ? Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min' : m+' min';
+  function renderStats(){
+    const d = SD[statsState.range], body = document.getElementById('statsBody');
+    let h = '';
+    if(statsState.tab==='overview'){
+      const max = Math.max.apply(null, d.bars) || 1;
+      h = '<div class="sd-big">'+d.total+'</div><div class="sd-sub">'+d.sub+'</div>'
+        + '<div class="sd-chart" role="img" aria-label="Active work over time, '+d.unit+'">'+d.bars.map(v=>'<b style="height:'+Math.max(3,Math.round(v/max*100))+'%"></b>').join('')+'</div>'
+        + '<div class="sd-sub">Top apps and hardware are on the next tabs.</div>';
+    } else if(statsState.tab==='apps'){
+      const top = Math.max.apply(null, d.apps.map(a=>a[2]));
+      h = d.apps.map(a=>'<div class="sd-row"><span>'+a[0]+' · '+a[1]+'</span><span>'+fmtMin(a[2])+'</span></div><div class="sd-meter"><i style="width:'+Math.round(a[2]/top*100)+'%"></i></div>').join('')
+        + '<div class="sd-sub" style="margin-top:12px;">Categories: '+d.cats.map(c=>c[0]+' '+c[1]+' %').join(' · ')+'</div>';
+    } else {
+      const last = { 'CPU load': demoLive.cpu, 'CPU temperature': demoLive.temp, 'RAM in use': demoLive.ram };
+      h = d.hw.map(r=>'<div class="sd-row"><span>'+r[0]+'</span><span>avg '+r[2]+' '+r[1]+' · max '+r[3]+' '+r[1]+' · latest '+last[r[0]]+' '+r[1]+'</span></div>').join('');
     }
-    const W=640,H=120;
-    const grid=[0,0.5,1].map(f=>'<line x1="0" y1="'+(H*f).toFixed(1)+'" x2="'+W+'" y2="'+(H*f).toFixed(1)+'"/>').join('');
-    card.innerHTML = '<div class="trends-legend">'
-      + '<span><i style="background:var(--leaf-dark)"></i>CPU load (%)</span>'
-      + '<span><i style="background:#c98a3f"></i>CPU temperature (°C, scaled)</span>'
-      + '<span><i style="background:#4b8ce0"></i>RAM usage (%)</span>'
-      + '</div>'
-      + '<svg class="trend-chart" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none"><g>'+grid+'</g>'
-      + trendLine(trendHistory.cpu, 'var(--leaf-dark)', W, H)
-      + trendLine(trendHistory.temp.map(t=>Math.min(100,Math.round((t-20)*1.4))), '#c98a3f', W, H)
-      + trendLine(trendHistory.ram, '#4b8ce0', W, H)
-      + '</svg>';
+    body.innerHTML = h;
+    document.querySelectorAll('#statsDemo [data-tab]').forEach(b=>b.setAttribute('aria-selected', b.dataset.tab===statsState.tab ? 'true':'false'));
+    document.querySelectorAll('#statsDemo [data-range]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.range===statsState.range ? 'true':'false'));
   }
+  document.querySelectorAll('#statsDemo [data-tab]').forEach(b=>b.addEventListener('click', ()=>{ statsState.tab=b.dataset.tab; renderStats(); }));
+  document.querySelectorAll('#statsDemo [data-range]').forEach(b=>b.addEventListener('click', ()=>{ statsState.range=b.dataset.range; renderStats(); }));
   update();
 
   let isNight=false;

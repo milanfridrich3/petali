@@ -47,11 +47,13 @@ export function createSession({ api, cache, onChange = () => {}, slowMs = 3500, 
       return s.status;
     },
     async login(email, password) { await adopt(await api.login(email, password)); },
-    async register(email, password, displayName) { const r = await api.register(email, password, displayName); try { beforeAdopt(r); } catch { /* a hook must never break sign-up */ } await adopt(r); return r; },
+    async register(email, password, displayName, dateOfBirth) { const r = await api.register(email, password, displayName, dateOfBirth); try { beforeAdopt(r); } catch { /* a hook must never break sign-up */ } await adopt(r); return r; },
     async logout() {
       api.forget(); await cache.wipeAll(); set({ status: 'anonymous', user: null, reason: null });
       try { await api.logout(); } catch (e) { if (e instanceof ApiError && e.transient) await cache.setMeta('pendingLogout', true); }
     },
+    // The account was deleted for good: nothing of it may stay in this browser (no logout call - the server already ended every session).
+    async accountDeleted() { api.forget(); await cache.wipeAll(); set({ status: 'anonymous', user: null, reason: 'account_deleted' }); },
     // The server ended this session (revoked elsewhere, expired, password changed on another device).
     async authLost() { if (s.status === 'authenticated' || s.status === 'offline') await dropToAnonymous('session_ended'); },
     // Back online: try to restore the real session.

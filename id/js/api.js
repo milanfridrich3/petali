@@ -74,7 +74,7 @@ export function createApi({ fetchImpl = (...a) => fetch(...a), base = '/id/api',
     put: (path, body, opts) => request('PUT', path, { ...opts, body }),
     del: (path, opts) => request('DELETE', path, opts),
     async login(email, password) { return setSession(await raw('POST', '/v1/web/session/login', { body: { email, password } })); },
-    async register(email, password, displayName) { return setSession(await raw('POST', '/v1/web/session/register', { body: { email, password, ...(displayName ? { displayName } : {}) } })); },
+    async register(email, password, displayName, dateOfBirth) { return setSession(await raw('POST', '/v1/web/session/register', { body: { email, password, ...(displayName ? { displayName } : {}), ...(dateOfBirth ? { dateOfBirth } : {}) } })); },
     // Continue with Google: asks the server for the Google URL (the server keeps state, nonce and the PKCE verifier in a short-lived HttpOnly cookie).
     async googleStart(next) { return raw('POST', '/v1/web/google/start', { body: next ? { next } : {} }); },
     refresh,

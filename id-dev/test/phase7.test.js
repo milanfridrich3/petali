@@ -141,7 +141,7 @@ describe('Settings: the account features the desktop app already had', () => {
     return { calls, language: 'en', onlineNow: () => true, installInfo: { isStandalone: () => false, isIos: () => false, canPrompt: () => false, prompt() {} },
       theme: { getSchedule: () => ({ from: '22:00', to: '06:00' }), hasCustomSchedule: () => false, getMode: () => mem.theme, setMode: (m) => { mem.theme = m; } },
       cache: { del: async () => {}, wipeAll: async () => {} },
-      session: { state: () => ({ status: 'authenticated', user }), userId: () => user.petaliId, logout: async () => {}, updateUser: (u) => calls.push(['updateUser', u]) },
+      session: { state: () => ({ status: 'authenticated', user }), userId: () => user.petaliId, logout: async () => {}, accountDeleted: async () => { calls.push(['accountDeleted']); }, updateUser: (u) => calls.push(['updateUser', u]) },
       api: { forget() {}, get: async (p) => { calls.push(['GET', p]); if (p === '/v1/account') return { user }; if (p === '/v1/account/sessions') return { sessions: [{ id: 's1', current: true, deviceLabel: 'Petali Web', lastUsedAt: new Date().toISOString() }] }; if (p === '/v1/account/settings') return { settings }; if (p.startsWith('/v1/account/security-events')) return { events }; throw new Error(p); },
         patch: async (p, b) => { calls.push(['PATCH', p, b]); return { user }; }, put: async (p, b) => { calls.push(['PUT', p, b]); return { user }; }, post: async (p, b) => { calls.push(['POST', p, b]); return { user: { ...user, deletionRequestedAt: new Date().toISOString() } }; }, del: async (p) => { calls.push(['DELETE', p]); return { user }; } } };
   };
@@ -150,23 +150,27 @@ describe('Settings: the account features the desktop app already had', () => {
   it('a password account shows Petali ID with Copy, sign-in method, security alerts, change email, change password, activity and deletion', async () => {
     const ctx = mkCtx({ user: base, events: [{ type: 'login', detail: 'google (linked)', ipAddress: '1.2.3.4', createdAt: '2026-11-01T10:00:00Z' }, { type: 'password_changed', detail: null, ipAddress: null, createdAt: '2026-11-02T10:00:00Z' }] });
     const v = await open(ctx); const t = txt(v.el);
-    for (const s of ['PTL-ABCD-EFGH-JKMN', 'Copy', 'Email and password', 'Security alerts', 'Change email', 'Change password', 'Recent activity', 'Signed in with Google', 'Password changed', 'Delete account', 'Request deletion']) assert.ok(t.includes(s), `missing: ${s}`);
+    for (const s of ['PTL-ABCD-EFGH-JKMN', 'Copy', 'Email and password', 'Security alerts', 'Change email', 'Change password', 'Recent activity', 'Signed in with Google', 'Password changed', 'Delete account', 'Delete account permanently']) assert.ok(t.includes(s), `missing: ${s}`);
     v.el.querySelector('#sec-alerts').checked = false; v.el.querySelector('#sec-alerts').dispatchEvent(new dom.window.Event('change')); await tick(5);
     assert.deepEqual(ctx.calls.find((c) => c[0] === 'PATCH'), ['PATCH', '/v1/account/settings', { securityAlerts: false }]);
   });
-  it('change email sends the current password and the new address; deletion needs the password and can be cancelled', async () => {
+  it('change email sends the current password and the new address; deletion needs the typed Petali ID, the password and a confirmation, and a legacy request can be cancelled', async () => {
     const ctx = mkCtx({ user: base }); const v = await open(ctx);
     v.el.querySelector('#em1').value = ' new@example.com '; v.el.querySelector('#em2').value = 'secret-pass-1';
     [...v.el.querySelectorAll('button')].find((b) => txt(b) === 'Change email').click(); await tick(5);
     assert.deepEqual(ctx.calls.find((c) => c[0] === 'PUT'), ['PUT', '/v1/account/email', { newEmail: 'new@example.com', currentPassword: 'secret-pass-1' }]);
-    [...v.el.querySelectorAll('button')].find((b) => txt(b) === 'Request deletion').click(); await tick(5); assert.ok(!ctx.calls.some((c) => c[0] === 'POST'), 'no request without a password');
-    v.el.querySelector('#del-pw').value = 'secret-pass-1'; [...v.el.querySelectorAll('button')].find((b) => txt(b) === 'Request deletion').click(); await tick(5);
-    assert.deepEqual(ctx.calls.find((c) => c[0] === 'POST'), ['POST', '/v1/account/deletion-request', { password: 'secret-pass-1' }]);
+    const del = () => [...v.el.querySelectorAll('button')].find((b) => txt(b) === 'Delete account permanently').click();
+    del(); await tick(5); assert.ok(!ctx.calls.some((c) => c[0] === 'POST'), 'nothing is sent without the typed Petali ID');
+    v.el.querySelector('#del-id').value = 'PTL-ABCD-EFGH-JKMN'; del(); await tick(5); assert.ok(!ctx.calls.some((c) => c[0] === 'POST'), 'nothing is sent without the password');
+    v.el.querySelector('#del-pw').value = 'secret-pass-1'; del(); await tick(5); assert.ok(!ctx.calls.some((c) => c[0] === 'POST'), 'nothing is sent until "I understand" is ticked');
+    v.el.querySelector('#del-sure').checked = true; del(); await tick(5);
+    assert.deepEqual(ctx.calls.find((c) => c[0] === 'POST'), ['POST', '/v1/account/delete', { confirmPetaliId: 'PTL-ABCD-EFGH-JKMN', password: 'secret-pass-1' }]);
+    assert.ok(ctx.calls.some((c) => c[0] === 'accountDeleted'), 'the browser forgets the account (session + cache) after the server confirmed');
     const pend = await open(mkCtx({ user: { ...base, deletionRequestedAt: '2026-11-10T10:00:00Z' } })); const c2 = [...pend.el.querySelectorAll('button')].find((b) => txt(b) === 'Cancel the request'); assert.ok(c2);
   });
-  it('a Google-created account sees what is true: signs in with Google, no password forms, no deletion form that could never work', async () => {
+  it('a Google-created account sees what is true: signs in with Google, no password forms, and a deletion form without a password field', async () => {
     const v = await open(mkCtx({ user: { ...base, hasPassword: false } })); const t = txt(v.el);
-    assert.ok(t.includes('Google') && t.includes('has no Petali password')); assert.ok(!v.el.querySelector('#pw0') && !v.el.querySelector('#em1') && !v.el.querySelector('#del-pw'));
+    assert.ok(t.includes('Google') && t.includes('has no Petali password')); assert.ok(!v.el.querySelector('#pw0') && !v.el.querySelector('#em1') && !v.el.querySelector('#del-pw')); assert.ok(v.el.querySelector('#del-id') && t.includes('fresh sign-in'), 'deletion is possible: typed Petali ID + a recent sign-in');
     assert.ok(t.includes('Security alerts') && t.includes('Recent activity') && t.includes('Signed-in sessions'), 'everything that works without a password is still there');
   });
 });

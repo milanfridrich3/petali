@@ -6,7 +6,7 @@
  * other origins, and any page outside /id/. Account data is NOT cached here at all: the app keeps its own account-tagged copies in IndexedDB,
  * which logout and account switching wipe.
  * NAVIGATION: network first (4 s), then the cached shell, so every /id/... route opens offline and always shows the app, never the landing page. */
-const VERSION = 'v7-1.6.0';      // bumping this drops every older cached shell, so an installed PWA never keeps running an outdated theme/auth script
+const VERSION = 'v9-1.7.0';      // bumping this drops every older cached shell, so an installed PWA never keeps running an outdated theme/auth script
 const PREFIX = 'petali-id-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
 const SHELL_ENTRY = '/id/index.html';

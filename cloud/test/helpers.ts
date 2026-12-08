@@ -24,7 +24,7 @@ export type TestEnv = {
   close(): Promise<void>;
 };
 
-export async function createTestEnv(overrides: Record<string, string> = {}, appOverrides: { generateId?: () => string; mailer?: Mailer } = {}): Promise<TestEnv> {
+export async function createTestEnv(overrides: Record<string, string> = {}, appOverrides: { generateId?: () => string; mailer?: Mailer; ai?: import('../src/modules/alex/cloudflare-ai').AiProvider } = {}): Promise<TestEnv> {
   const schema = `t_${randomBytes(6).toString('hex')}`;
   const admin = new Pool({ connectionString: TEST_DATABASE_URL, max: 1 });
   await admin.query(`CREATE SCHEMA ${schema}`);
@@ -63,7 +63,7 @@ export async function createTestEnv(overrides: Record<string, string> = {}, appO
     async register(email, password = STRONG, extra = {}) {
       counter += 1;
       const e = email ?? `user${counter}-${randomBytes(3).toString('hex')}@example.com`;
-      const r = await call('POST', '/v1/auth/register', { body: { email: e, password, ...extra } });
+      const r = await call('POST', '/v1/auth/register', { body: { email: e, password, dateOfBirth: '1990-01-01', ...extra } });
       if (r.status !== 201) throw new Error(`register failed: ${r.status} ${r.text}`);
       return { user: r.json.user, tokens: r.json.tokens, email: e, password };
     },

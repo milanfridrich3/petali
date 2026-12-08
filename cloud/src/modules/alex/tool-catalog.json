@@ -1,0 +1,415 @@
+{
+ "version": 1,
+ "tools": [
+  {
+   "name": "get_app_info",
+   "description": "Read the installed Petali version, edition (full or lite), whether monitoring is limited, and the operating system family. Use it for questions about Petali itself.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "get_settings",
+   "description": "Read the current Petali settings: language, theme mode (auto/day/night) and automatic night schedule, whether it is night now, animations, display preferences, notification switches, Start with Windows, app tracking.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "get_system_snapshot",
+   "description": "Read the latest measured hardware values from this computer: CPU load, RAM, GPU, storage, temperatures, fans, operating system. Values that are not available on this computer are reported as unavailable, never guessed.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "sections": {
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+       "type": "string",
+       "enum": [
+        "cpu",
+        "memory",
+        "gpu",
+        "storage",
+        "temperatures",
+        "fans",
+        "os"
+       ]
+      },
+      "description": "Which parts to read; omit for all."
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "get_petali_resource_usage",
+   "description": "Read how much memory and CPU the Petali application itself is using right now.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "get_dashboard_layout",
+   "description": "Read which widgets are on the dashboard (id, type, size) and which widget types can still be added.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "get_diagnostics",
+   "description": "Read a short health summary of Petali: sensor status and what is unavailable and why, update status, app tracking state, sign-in state. No personal data.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "get_top_processes",
+   "description": "Read the programs that currently use the most CPU and memory on this computer (program names and percentages only). The user must approve this read because program names are sensitive.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "sensitive",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "navigate_to",
+   "description": "Open a screen or settings section of Petali for the user. Changes nothing except what is shown.",
+   "kind": "read",
+   "executor": "client",
+   "confirm": "none",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "section": {
+      "type": "string",
+      "enum": [
+       "settings",
+       "settings_appearance",
+       "settings_dashboard",
+       "settings_notifications",
+       "settings_updates",
+       "statistics",
+       "statistics_apps",
+       "statistics_hardware",
+       "account",
+       "account_devices",
+       "account_family"
+      ]
+     }
+    },
+    "required": [
+     "section"
+    ],
+    "additionalProperties": false
+   },
+   "navigation": true
+  },
+  {
+   "name": "set_theme",
+   "description": "Change the appearance mode: 'auto' follows a schedule (dark at night), 'day' or 'night' forces it. For auto mode the night start (nightFrom) and end (nightTo) may be given as 24-hour HH:MM; omitted times stay as they are.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "day",
+       "night"
+      ]
+     },
+     "nightFrom": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+     },
+     "nightTo": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+     }
+    },
+    "required": [
+     "mode"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_language",
+   "description": "Change the language of Petali.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "language": {
+      "type": "string",
+      "enum": [
+       "cs",
+       "en"
+      ]
+     }
+    },
+    "required": [
+     "language"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_effects",
+   "description": "Turn animations and live effects on or off.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_display_preferences",
+   "description": "Change display preferences: temperature unit (C or F), network speed unit (bits or bytes), daily active-work goal in hours (2 to 24, steps of 0.5), number of apps shown in the list (3, 5 or 8). Give only what should change.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "temperatureUnit": {
+      "type": "string",
+      "enum": [
+       "C",
+       "F"
+      ]
+     },
+     "networkUnit": {
+      "type": "string",
+      "enum": [
+       "bits",
+       "bytes"
+      ]
+     },
+     "goalHours": {
+      "type": "number",
+      "minimum": 2,
+      "maximum": 24
+     },
+     "appCount": {
+      "type": "integer",
+      "enum": [
+       3,
+       5,
+       8
+      ]
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_notifications",
+   "description": "Change notifications: the master switch and/or single types (highTemperature, highLoad, lowStorage, lowBattery, longSession, extendedSession, recommendedBreak, maintenance).",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "types": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+       "type": "object",
+       "properties": {
+        "type": {
+         "type": "string",
+         "enum": [
+          "highTemperature",
+          "highLoad",
+          "lowStorage",
+          "lowBattery",
+          "longSession",
+          "extendedSession",
+          "recommendedBreak",
+          "maintenance"
+         ]
+        },
+        "enabled": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "type",
+        "enabled"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "protectedForManagedAccounts": true
+  },
+  {
+   "name": "set_startup",
+   "description": "Turn 'Start Petali with Windows' on or off.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "additionalProperties": false
+   },
+   "protectedForManagedAccounts": true
+  },
+  {
+   "name": "set_app_tracking",
+   "description": "Turn tracking of which apps are used (app names and categories only, kept on this computer) on or off.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "additionalProperties": false
+   },
+   "protectedForManagedAccounts": true
+  },
+  {
+   "name": "set_dashboard_widgets",
+   "description": "Remove widgets from the dashboard by id (see get_dashboard_layout) and/or add widgets by type. Use it to make the dashboard simpler or add something the user asks for.",
+   "kind": "change",
+   "executor": "client",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "remove": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+      }
+     },
+     "add": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+       "type": "string",
+       "enum": [
+        "plant",
+        "pcUsage",
+        "cpu",
+        "cpuTemp",
+        "gpuTemp",
+        "ram",
+        "gpu",
+        "storage",
+        "fan",
+        "sensors",
+        "battery",
+        "network",
+        "performance",
+        "activeApps",
+        "deviceHealth"
+       ]
+      }
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "email_conversation_summary",
+   "description": "Email the user a copy of this conversation to the email address of their own Petali ID. Only on the user's explicit request.",
+   "kind": "external",
+   "executor": "server",
+   "confirm": "always",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  }
+ ]
+}

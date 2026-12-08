@@ -194,11 +194,32 @@ function activityCard(events) {
 }
 function deletionCard(ctx, u, hasPw, say, reload) {
   const pending = u && u.deletionRequestedAt;
-  if (pending) return card({ icon: 'storage', text: 'Delete account' }, h('p', { class: 'banner banner-warn', text: `Deletion requested ${dateTime(u.deletionRequestedAt)}. Nothing has been erased yet.` }), h('button', { class: 'btn', type: 'button', onclick: async () => { try { const r = await ctx.api.del('/v1/account/deletion-request'); ctx.session.updateUser(r.user); say('Deletion request cancelled.'); reload(); } catch (e) { say(e instanceof ApiError ? e.message : 'Could not cancel.', true); } } }, 'Cancel the request'));
-  if (!hasPw) return card({ icon: 'storage', text: 'Delete account' }, h('p', { class: 'muted', text: 'Deleting a Google-created account needs a Petali password, which this account does not have yet. This is not available for it yet.' }));
-  const pw = h('input', { id: 'del-pw', type: 'password', autocomplete: 'current-password', maxlength: 128 });
-  return card({ icon: 'storage', text: 'Delete account' }, h('p', { class: 'muted small', text: 'This records a deletion request, which you can cancel. Nothing is erased until the request is processed.' }), h('div', { class: 'field' }, h('label', { for: 'del-pw', text: 'Confirm with your password' }), pw),
-    h('button', { class: 'btn btn-danger-o', type: 'button', onclick: async () => { if (!pw.value) { say('Enter your password to confirm.', true); return; } try { const r = await ctx.api.post('/v1/account/deletion-request', { password: pw.value }); pw.value = ''; ctx.session.updateUser(r.user); say('Deletion requested. You can cancel it here at any time.'); reload(); } catch (e) { pw.value = ''; say(e instanceof ApiError ? e.message : 'Could not request deletion.', true); } } }, 'Request deletion'));
+  const legacy = pending ? [h('p', { class: 'banner banner-warn', text: `A deletion request was recorded ${dateTime(u.deletionRequestedAt)}. Nothing has been erased yet: confirm below to delete the account now, or cancel the request.` }),
+    h('button', { class: 'btn', type: 'button', onclick: async () => { try { const r = await ctx.api.del('/v1/account/deletion-request'); ctx.session.updateUser(r.user); say('Deletion request cancelled.'); reload(); } catch (e) { say(e instanceof ApiError ? e.message : 'Could not cancel.', true); } } }, 'Cancel the request')] : [];
+  const id = h('input', { id: 'del-id', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 32, placeholder: (u && u.petaliId) || '' });
+  const pw = hasPw ? h('input', { id: 'del-pw', type: 'password', autocomplete: 'current-password', maxlength: 128 }) : null;
+  const sure = h('input', { id: 'del-sure', type: 'checkbox' });
+  const go = h('button', { class: 'btn btn-danger-o', type: 'button' }, 'Delete account permanently');
+  go.onclick = async () => {
+    if (!id.value.trim()) { say('Type your Petali ID to confirm.', true); return; }
+    if (pw && !pw.value) { say('Enter your password to confirm.', true); return; }
+    if (!sure.checked) { say('Tick the box to confirm that you understand this cannot be undone.', true); return; }
+    go.disabled = true;
+    try {
+      await ctx.api.post('/v1/account/delete', { confirmPetaliId: id.value.trim(), ...(pw ? { password: pw.value } : {}) });
+      await ctx.session.accountDeleted();
+    } catch (e) {
+      go.disabled = false; if (pw) pw.value = '';
+      if (e instanceof ApiError && e.transient) say('We could not confirm whether the account was deleted (no connection or the server is busy). Check your connection and try again. If you are signed out, the account may already be gone.', true);
+      else say(e instanceof ApiError ? e.message : 'Could not delete the account.', true);
+    }
+  };
+  return card({ icon: 'storage', text: 'Delete account' }, ...legacy,
+    h('p', { class: 'muted small', text: 'Deleting your account is permanent and cannot be undone. Your Petali ID, registered computers and everything stored in Petali Cloud (synchronised history, settings, sign-ins) are erased. Data stored on your computers stays there.' }),
+    hasPw ? null : h('p', { class: 'muted small', text: 'This account signs in with Google. Deleting it needs a fresh sign-in: if you did not sign in during the last 10 minutes, sign out, sign in with Google again and delete the account right after.' }),
+    h('div', { class: 'field' }, h('label', { for: 'del-id', text: 'Type your Petali ID to confirm' }), id),
+    pw ? h('div', { class: 'field' }, h('label', { for: 'del-pw', text: 'Confirm with your password' }), pw) : null,
+    h('label', { class: 'check', for: 'del-sure' }, sure, ' I understand that this cannot be undone'), go);
 }
 function installCardLite(ctx) {
   const i = ctx.installInfo;
@@ -212,6 +233,7 @@ export function moreView(ctx) {
   const el = h('div', { class: 'view' }, h('h1', { text: 'More' }), card(null, h('div', { class: 'who-card' }, h('strong', { text: u.displayName || u.email || 'Your account' }), h('div', { class: 'muted small', text: u.email || '' }))),
     h('ul', { class: 'list rows card' }, link(`${BASE}/health`, 'Device Health', 'Problems and recommendations'), link(`${BASE}/reports`, 'Reports', 'Daily, weekly and monthly'), link(`${BASE}/settings`, 'Settings', 'Account, sessions, appearance'), link('/', 'Petali website', 'Downloads and release notes')),
     h('button', { class: 'btn btn-danger-o', type: 'button', onclick: () => ctx.session.logout() }, 'Sign out'));
+  el.append(h('p', { class: 'muted small legal-links' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener', text: 'Privacy Policy' }), ' · ', h('a', { href: '/terms', target: '_blank', rel: 'noopener', text: 'Terms of Service' })));
   el.append(h('p', { class: 'muted small ver', text: `Petali ID ${APP_VERSION}` }));
   return { el, title: 'More', stop() {} };
 }

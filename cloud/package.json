@@ -1,6 +1,6 @@
 {
   "name": "petali-cloud",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "Petali Cloud backend (Petali ID and account foundation)",
   "license": "GPL-3.0-only",
@@ -15,6 +15,8 @@
     "migrate": "node dist/src/db/migrate-cli.js up",
     "migrate:dev": "tsx src/db/migrate-cli.ts up",
     "migrate:status": "tsx src/db/migrate-cli.ts status",
+    "alex:dns-check": "tsx scripts/alex-dns-check.ts",
+    "alex:ai-check": "tsx scripts/alex-ai-check.ts",
     "test": "tsx --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {

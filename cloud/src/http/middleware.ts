@@ -56,6 +56,18 @@ export function limiter(max: number, windowMs: number): RequestHandler {
 
 export const notFoundHandler: RequestHandler = (_req, _res, next) => next(notFound('route_not_found', 'No such endpoint.'));
 
+// A database that is waking up (a suspended serverless database), restarting or briefly unreachable is a TEMPORARY condition: the client gets a 503 with Retry-After,
+// which it retries (safe requests) or reports as "try again" (others), instead of a 500 it would take for a bug. Nothing about the connection reaches the client.
+const TRANSIENT_PG = new Set(['57P01', '57P02', '57P03', '08000', '08001', '08003', '08004', '08006', '53300', '53400', '40001', '40P01']);
+const TRANSIENT_NET = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
+export function isTransientDatabaseError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  if (typeof e.code === 'string' && (TRANSIENT_PG.has(e.code) || TRANSIENT_NET.has(e.code))) return true;
+  const m = typeof e.message === 'string' ? e.message : '';
+  return /timeout exceeded when trying to connect|Connection terminated|terminating connection|the database system is (starting up|shutting down)|Client has encountered a connection error/i.test(m);
+}
+
 export const errorHandler = (log: Logger): ErrorRequestHandler => (err, req, res, _next) => {
   if (res.headersSent) return;
   let status = 500; let code = 'internal_error'; let message = 'Something went wrong on our side.'; let details: unknown;
@@ -66,6 +78,9 @@ export const errorHandler = (log: Logger): ErrorRequestHandler => (err, req, res
     status = 400; code = 'invalid_json'; message = 'The request body is not valid JSON.';
   } else if (err && typeof err === 'object' && (err as { type?: string }).type === 'entity.too.large') {
     status = 413; code = 'payload_too_large'; message = 'The request body is too large.';
+  } else if (isTransientDatabaseError(err)) {
+    status = 503; code = 'database_unavailable'; message = 'The service is waking up or briefly unavailable. Please try again in a moment.'; res.setHeader('Retry-After', '5');
+    log.warn({ requestId: req.id, err: err instanceof Error ? { message: err.message, name: err.name, code: (err as { code?: string }).code } : String(err) }, 'database temporarily unavailable');
   } else {
     log.error({ requestId: req.id, err: err instanceof Error ? { message: err.message, stack: err.stack, name: err.name } : String(err) }, 'unhandled error');   // the client only ever gets the generic message
   }

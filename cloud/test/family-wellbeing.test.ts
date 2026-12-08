@@ -6,7 +6,7 @@ import { errCode } from './family-helpers';
 import { ALL_SHARED, call, dayAgo, device, family, putDoc, q, shareWith, user, type Fam } from './family-dashboard-helpers';
 
 let env: TestEnv;
-function useEnv() { before(async () => { env = await createTestEnv(); }); after(async () => { await env.close(); }); }
+function useEnv() { before(async () => { env = await createTestEnv({ RATE_LIMIT_REGISTER_MAX: '100000', RATE_LIMIT_LOGIN_MAX: '100000', RATE_LIMIT_GENERAL_MAX: '1000000', RATE_LIMIT_FAMILY_INVITE_MAX: '100000' }); }); after(async () => { await env.close(); }); }
 const W = '/wellbeing';
 const LIMIT = { kind: 'limit', config: { scope: 'total', minutes: 120 } };
 const wdoc = (day: string, limits: { exceeded: boolean }[], breaks = { reminders: 0, dismissed: 0, taken: 0 }, viol = 0) => ({ version: 1, dayKey: day, activeMs: 1000, limits: limits.map((l, i) => ({ ruleId: `r${i}`, scope: 'total', limitMs: 1, usedMs: 2, exceeded: l.exceeded, warned: true })), breaks, schedules: viol ? [{ ruleId: 's', violationMs: viol }] : [] });
@@ -23,52 +23,70 @@ describe('wellbeing rules: ownership and consent', () => {
     assert.equal((await call(env, k.u, 'DELETE', `${W}/rules/${c.json.id}`)).status, 200);
     assert.equal((await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules.length, 0);
   });
-  it('a parent can only PROPOSE: a proposal is pending and is never delivered to the child computer until accepted', async () => {
-    const f = await family(env); const k = f.kids[0]!;
-    const p = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT); assert.equal(p.status, 201, p.text);
-    assert.equal(p.json.status, 'pending'); assert.equal(p.json.proposedByMe, true);
-    assert.equal((await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules.length, 0);
-    const kv = await call(env, k.u, 'GET', `${W}/rules`); assert.equal(kv.json.rules[0].awaitingMyAnswer, true);
-    const a = await call(env, k.u, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: true }); assert.equal(a.status, 200, a.text); assert.equal(a.json.status, 'active');
-    assert.equal((await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules.length, 1);
+  it('a parent sets a rule for a child and it is active AT ONCE: delivered to the child computer without any answer', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
+    const p = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, { kind: 'limit', config: { scope: 'total', minutes: 120, enforce: true } }); assert.equal(p.status, 201, p.text);
+    assert.equal(p.json.status, 'active'); assert.equal(p.json.origin, 'parent'); assert.equal(p.json.setByMe, true); assert.equal(p.json.locked, false);
+    const mine = await call(env, k.u, 'GET', `${W}/my-rules`); assert.equal(mine.json.rules.length, 1);
+    assert.deepEqual([mine.json.rules[0].origin, mine.json.rules[0].config.enforce, mine.json.rules[0].config.minutes], ['parent', true, 120]);
+    const kv = await call(env, k.u, 'GET', `${W}/rules`); assert.equal(kv.json.rules[0].locked, true); assert.equal(kv.json.rules[0].awaitingMyAnswer, undefined); assert.equal(kv.json.rules[0].pendingChange, undefined);
   });
-  it('declining deletes the proposal; the parent cannot answer for the child; a stranger gets nothing', async () => {
-    const f = await family(env); const k = f.kids[0]!;
-    const p = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT);
-    assert.equal(errCode(await call(env, f.owner, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: true })), 'permission_denied');
-    const o = await family(env); assert.equal(errCode(await call(env, o.owner, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: true })), 'rule_not_found');
-    const d = await call(env, k.u, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: false }); assert.equal(d.json.removed, true);
-    assert.equal((await call(env, f.owner, 'GET', `/members/${k.memberId}${W}/rules`)).json.rules.length, 0);
+  it('the child cannot answer, decline, change, switch off or delete a parent rule; nothing changes', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
+    const p = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT); const id = p.json.id;
+    assert.equal(errCode(await call(env, k.u, 'POST', `${W}/rules/${id}/answer`, { accept: false })), 'rule_set_by_parent');
+    assert.equal(errCode(await call(env, k.u, 'POST', `${W}/rules/${id}/answer`, { accept: true })), 'nothing_to_answer');
+    assert.equal(errCode(await call(env, k.u, 'PUT', `${W}/rules/${id}`, { config: { scope: 'total', minutes: 600 } })), 'rule_set_by_parent');
+    assert.equal(errCode(await call(env, k.u, 'POST', `${W}/rules/${id}/enabled`, { enabled: false })), 'rule_set_by_parent');
+    assert.equal(errCode(await call(env, k.u, 'DELETE', `${W}/rules/${id}`)), 'rule_set_by_parent');
+    const mine = (await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules; assert.equal(mine.length, 1); assert.equal(mine[0].config.minutes, 120); assert.equal(mine[0].config.enabled, true);
+    const o = await family(env, { teens: true }); assert.equal(errCode(await call(env, o.owner, 'POST', `${W}/rules/${id}/answer`, { accept: true })), 'rule_not_found');       // a stranger gets nothing
   });
-  it('a change to an active rule is stored aside until accepted; the active config stays in force meanwhile', async () => {
-    const f = await family(env); const k = f.kids[0]!;
-    const p = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT); await call(env, k.u, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: true });
-    const ch = await call(env, f.owner, 'PUT', `${W}/rules/${p.json.id}`, { config: { scope: 'total', minutes: 30 } }); assert.equal(ch.status, 200, ch.text); assert.equal(ch.json.config.minutes, 120); assert.equal(ch.json.pendingChange.config.minutes, 30);
-    assert.equal((await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules[0].config.minutes, 120);
-    const no = await call(env, k.u, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: false }); assert.equal(no.json.pendingChange, null); assert.equal(no.json.config.minutes, 120);
-    await call(env, f.owner, 'PUT', `${W}/rules/${p.json.id}`, { config: { scope: 'total', minutes: 45 } });
-    const yes = await call(env, k.u, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: true }); assert.equal(yes.json.config.minutes, 45); assert.equal(yes.json.version, 3);
-    assert.equal(errCode(await call(env, k.u, 'POST', `${W}/rules/${p.json.id}/answer`, { accept: true })), 'nothing_to_answer');
+  it('the parent activates, deactivates, modifies and removes their rule at will; every change reaches the child computer with a new revision', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
+    const id = (await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT)).json.id;
+    const rev = async () => (await call(env, k.u, 'GET', `${W}/my-rules`)).json; const r0 = await rev();
+    const off = await call(env, f.owner, 'POST', `${W}/rules/${id}/enabled`, { enabled: false }); assert.equal(off.status, 200, off.text); assert.equal(off.json.config.enabled, false);
+    const r1 = await rev(); assert.notEqual(r1.revision, r0.revision); assert.equal(r1.rules[0].config.enabled, false);                                              // delivered as OFF, not deleted
+    const on = await call(env, f.owner, 'POST', `${W}/rules/${id}/enabled`, { enabled: true }); assert.equal(on.json.config.enabled, true);
+    const ch = await call(env, f.owner, 'PUT', `${W}/rules/${id}`, { config: { scope: 'total', minutes: 45, enforce: true } }); assert.equal(ch.status, 200, ch.text);
+    assert.equal(ch.json.config.minutes, 45); assert.equal(ch.json.version, 4); assert.equal((await rev()).rules[0].config.minutes, 45);
+    const sch = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, { kind: 'schedule', config: { name: 'Bedtime', days: [0, 1, 2], start: '21:00', end: '07:00', enforce: true } }); assert.equal(sch.status, 201, sch.text);
+    assert.equal((await rev()).rules.length, 2);
+    assert.equal((await call(env, f.owner, 'DELETE', `${W}/rules/${id}`)).status, 200); assert.equal((await rev()).rules.length, 1);
+    const ev = (await env.pool.query(`SELECT action FROM family_audit_log WHERE family_id = $1 AND action LIKE 'wellbeing.%' ORDER BY created_at`, [f.familyId])).rows.map((x: any) => x.action);
+    for (const t of ['wellbeing.rule_set', 'wellbeing.rule_switched_off', 'wellbeing.rule_switched_on', 'wellbeing.rule_changed', 'wellbeing.rule_removed']) assert.ok(ev.includes(t), t);
   });
-  it('a child cannot propose to anyone; a parent cannot touch the owner or another parent unless owner; permission can be denied', async () => {
-    const f = await family(env, { parents: 1, children: 1 }); const k = f.kids[0]!; const p = f.pars[0]!;
+  it('any parent with wellbeing.manage can manage the rule; one without it, and a child, cannot', async () => {
+    const f = await family(env, { parents: 1, children: 1, teens: true }); const k = f.kids[0]!; const p = f.pars[0]!;
+    const id = (await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT)).json.id;
+    assert.equal((await call(env, p.u, 'POST', `${W}/rules/${id}/enabled`, { enabled: false })).status, 200);
+    assert.equal((await call(env, f.owner, 'PUT', `/members/${p.memberId}/permissions`, { deny: ['wellbeing.manage'] })).status, 200);
+    assert.equal(errCode(await call(env, p.u, 'POST', `${W}/rules/${id}/enabled`, { enabled: true })), 'permission_denied');
+    assert.equal(errCode(await call(env, p.u, 'DELETE', `${W}/rules/${id}`)), 'permission_denied');
+  });
+  it('a child cannot set rules for anyone; parental rules cannot be imposed on the owner, another parent or an adult account', async () => {
+    const f = await family(env, { parents: 1, children: 1, teens: true }); const k = f.kids[0]!; const p = f.pars[0]!;
     assert.equal(errCode(await call(env, k.u, 'POST', `/members/${f.ownerMemberId}${W}/rules`, LIMIT)), 'permission_denied');
     assert.equal(errCode(await call(env, p.u, 'POST', `/members/${f.ownerMemberId}${W}/rules`, LIMIT)), 'owner_protected');
     assert.equal(errCode(await call(env, p.u, 'POST', `/members/${p.memberId}${W}/rules`, { ...LIMIT })), undefined);      // own rules are always allowed
-    assert.equal((await call(env, f.owner, 'POST', `/members/${p.memberId}${W}/rules`, LIMIT)).status, 201);
+    assert.equal(errCode(await call(env, f.owner, 'POST', `/members/${p.memberId}${W}/rules`, LIMIT)), 'rule_target_is_parent');
     assert.equal(errCode(await call(env, k.u, 'POST', `/members/${p.memberId}${W}/rules`, LIMIT)), 'permission_denied');
-    assert.equal((await call(env, f.owner, 'PUT', `/members/${p.memberId}/permissions`, { deny: ['wellbeing.manage'] })).status, 200);
-    assert.equal(errCode(await call(env, p.u, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT)), 'permission_denied');
+    const a = await family(env);                                                                                          // the "child" here is an adult account (born 1990)
+    assert.equal(errCode(await call(env, a.owner, 'POST', `/members/${a.kids[0]!.memberId}${W}/rules`, LIMIT)), 'rule_target_is_adult');
+  });
+  it('an older account without a date of birth can be a rule target (nothing locks existing families out)', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
+    await env.pool.query('UPDATE users SET date_of_birth = NULL, dob_required = false WHERE petali_id = $1', [k.u.petaliId]);
+    assert.equal((await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT)).status, 201);
   });
   it('a child cannot be granted wellbeing.manage (non-delegable)', async () => {
-    const f = await family(env); const k = f.kids[0]!;
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
     await call(env, f.owner, 'PUT', `/members/${k.memberId}/permissions`, { grant: ['wellbeing.manage'] });
     assert.equal(errCode(await call(env, k.u, 'POST', `/members/${f.ownerMemberId}${W}/rules`, LIMIT)), 'permission_denied');
-    const sib = await user(env); const m = (await call(env, f.owner, 'POST', '/invitations', { petaliId: sib.petaliId })).json;
-    assert.ok(m.invitation);
   });
-  it('privacy of rule lists: personal rules of a member are hidden from parents unless screen time is shared; family-set rules are always visible to managers', async () => {
-    const f = await family(env); const k = f.kids[0]!;
+  it('privacy of rule lists: personal rules of a member are hidden from parents unless screen time is shared; parent-set rules are always visible to managers', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
     await call(env, k.u, 'POST', `${W}/rules`, { kind: 'limit', config: { scope: 'category', category: 'Games', minutes: 15 } });
     const prop = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT);
     const before = await call(env, f.owner, 'GET', `/members/${k.memberId}${W}/rules`); assert.deepEqual(before.json.rules.map((r: any) => r.id), [prop.json.id]);
@@ -76,15 +94,20 @@ describe('wellbeing rules: ownership and consent', () => {
     assert.equal((await call(env, f.owner, 'GET', `/members/${k.memberId}${W}/rules`)).json.rules.length, 2);
     assert.equal(errCode(await call(env, k.u, 'GET', `/members/${f.ownerMemberId}${W}/rules`)), 'permission_denied');
   });
-  it('a parent can withdraw their proposal and remove family-set rules, never the member\u2019s personal rules', async () => {
-    const f = await family(env); const k = f.kids[0]!;
+  it('a parent removes and changes the rules a parent set, never the member\u2019s personal rules; the member keeps full control of their own', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
     const own = await call(env, k.u, 'POST', `${W}/rules`, LIMIT);
     assert.equal(errCode(await call(env, f.owner, 'DELETE', `${W}/rules/${own.json.id}`)), 'rule_is_personal');
-    const prop = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, { kind: 'schedule', config: { days: [1], start: '22:00', end: '06:00' } });
-    assert.equal((await call(env, f.owner, 'DELETE', `${W}/rules/${prop.json.id}`)).status, 200);
-    const prop2 = await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, { kind: 'schedule', config: { days: [2], start: '22:00', end: '06:00' } });
-    await call(env, k.u, 'POST', `${W}/rules/${prop2.json.id}/answer`, { accept: true });
-    assert.equal((await call(env, f.owner, 'DELETE', `${W}/rules/${prop2.json.id}`)).status, 200);
+    assert.equal(errCode(await call(env, f.owner, 'POST', `${W}/rules/${own.json.id}/enabled`, { enabled: false })), 'rule_is_personal');
+    assert.equal((await call(env, k.u, 'POST', `${W}/rules/${own.json.id}/enabled`, { enabled: false })).status, 200);
+  });
+  it('rows written before this change (a pending proposal, or a change waiting for an answer) are delivered as the parent intended, with no migration', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
+    const ins = await env.pool.query(`INSERT INTO family_wellbeing_rules (family_id, member_id, kind, config, status, proposed_by) VALUES ($1,$2,'limit','{"enabled":true,"scope":"total","minutes":50,"warnAtPercent":80,"deviceIds":[]}'::jsonb,'pending',(SELECT user_id FROM family_members WHERE id = $3)) RETURNING id`, [f.familyId, k.memberId, f.ownerMemberId]);
+    const mine = (await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules; assert.equal(mine.length, 1); assert.equal(mine[0].origin, 'parent'); assert.equal(mine[0].config.minutes, 50);
+    await env.pool.query(`UPDATE family_wellbeing_rules SET status = 'active', pending_config = '{"enabled":true,"scope":"total","minutes":20,"warnAtPercent":80,"deviceIds":[]}'::jsonb, pending_by = (SELECT user_id FROM family_members WHERE id = $2) WHERE id = $1`, [ins.rows[0].id, f.ownerMemberId]);
+    assert.equal((await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules[0].config.minutes, 20);
+    const rewritten = await call(env, f.owner, 'POST', `${W}/rules/${ins.rows[0].id}/enabled`, { enabled: true }); assert.equal(rewritten.json.status, 'active'); assert.equal(rewritten.json.config.minutes, 20);
   });
   it('validation: bad kind/config, foreign computers, caps and the single break rule', async () => {
     const f = await family(env); const k = f.kids[0]!; const o = await device(env, f.owner, 'Owner2');
@@ -178,7 +201,25 @@ describe('wellbeing sync document kind', () => {
     assert.equal(k.scope, 'device'); assert.equal(k.allowDelete, false);
   });
   it('migration 0006 is additive: schema version 6 and the earlier tables are intact', async () => {
-    assert.equal((await env.pool.query('SELECT max(version)::int v FROM schema_migrations')).rows[0].v, 6);
+    assert.equal((await env.pool.query('SELECT max(version)::int v FROM schema_migrations')).rows[0].v, 9);   // 0006 is additive; 9 = 0009_alex on top
     for (const t of ['families', 'family_members', 'sync_documents', 'devices']) assert.equal((await env.pool.query('SELECT to_regclass($1) r', [t])).rows[0].r, t);
+  });
+});
+
+describe('parent account deleted or removed', () => {
+  useEnv();
+  it('rules a deleted co-parent set stay in force and stay locked for the child (they pass to the owner), and the owner can still manage them', async () => {
+    const f = await family(env, { parents: 1, children: 1, teens: true }); const k = f.kids[0]!; const p = f.pars[0]!;
+    const id = (await call(env, p.u, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT)).json.id;
+    const del = await env.call('POST', '/v1/account/delete', { token: p.u.token, body: { password: p.u.password, confirmPetaliId: p.u.petaliId } }); assert.equal(del.status, 200, del.text);
+    const mine = (await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules; assert.equal(mine.length, 1); assert.equal(mine[0].origin, 'parent');
+    assert.equal(errCode(await call(env, k.u, 'POST', `${W}/rules/${id}/enabled`, { enabled: false })), 'rule_set_by_parent');
+    assert.equal((await call(env, f.owner, 'POST', `${W}/rules/${id}/enabled`, { enabled: false })).status, 200);
+  });
+  it('removing the child from the family ends the rules (nothing of the family stays on the child account)', async () => {
+    const f = await family(env, { teens: true }); const k = f.kids[0]!;
+    await call(env, f.owner, 'POST', `/members/${k.memberId}${W}/rules`, LIMIT);
+    await call(env, f.owner, 'DELETE', `/members/${k.memberId}`);
+    assert.deepEqual((await call(env, k.u, 'GET', `${W}/my-rules`)).json.rules, []);
   });
 });

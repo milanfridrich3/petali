@@ -53,6 +53,10 @@ const schema = z.object({
   FAMILY_INVITE_TTL_DAYS: int(1, 60, 7),             // how long an invitation can be accepted
   FAMILY_TRANSFER_TTL_DAYS: int(1, 30, 3),           // how long a device hand-over can be accepted
   FAMILY_MAX_MEMBERS: int(2, 50, 12),                // members of one family
+  AGE_CONSENT_AGE: int(10, 18, 15),                  // below this age an account is a CHILD account and needs verified parental consent (15 = Czech age of digital consent; confirm with a lawyer)
+  AGE_ADULT_AGE: int(16, 21, 18),                    // from this age an account is an adult account and may approve a child / administer a family
+  PARENTAL_CONSENT_REQUEST_TTL_DAYS: int(1, 60, 7),   // how long an unanswered approval request can still be approved
+  PARENTAL_CONSENT_VALIDITY_DAYS: int(0, 3650, 0),    // 0 = an approval lasts until withdrawn; N > 0 = it must be renewed after N days
   FAMILY_MAX_PENDING_INVITATIONS: int(1, 100, 20),   // open invitations of one family
   SYNC_USER_QUOTA_MB: int(1, 10000, 100),          // cloud storage one account may use for synchronised documents
   SYNC_MAX_OPS_PER_PUSH: int(1, 500, 50),            // failures in a row before the account/email is paused
@@ -79,6 +83,28 @@ const schema = z.object({
   // Accounts created at or after this instant must verify their email before using sync, computers and the web views. Accounts created BEFORE it
   // are never locked out. Unset = nothing is enforced yet (emails are still sent and verification works). Set it at deploy time, with approval.
   EMAIL_VERIFICATION_ENFORCE_FROM: z.string().optional(),
+
+  // Alex (1.7.0 Phase 3): the sender identity for the planned Alex emails. It reuses the Resend account (EMAIL_PROVIDER / EMAIL_API_KEY / EMAIL_API_URL) and
+  // only adds WHO the mail comes from. Unset = Alex cannot send (the rest of Petali is unaffected). What Alex sends, and when, is not defined yet (see PETALI-ALEX.md).
+  ALEX_EMAIL_FROM: z.string().min(3).max(200).optional(),                   // e.g. "Alex <local-part@alex.lives-in-the.cloud>" (an address on a domain verified in Resend)
+  ALEX_EMAIL_REPLY_TO: z.string().min(3).max(200).optional(),
+  ALEX_EMAIL_DOMAIN: z.string().max(253).optional(),                        // the domain Resend must have verified for Alex; ALEX_EMAIL_FROM must be on it
+  ALEX_EMAIL_MAX_ATTEMPTS: int(1, 5, 3),
+  // Alex, the assistant (1.7.0 Phase 3 continuation): Cloudflare Workers AI is the generative provider; without it Alex runs in Core mode (no AI requests).
+  CLOUDFLARE_ACCOUNT_ID: z.string().regex(/^[0-9a-fA-F]{32}$/, 'must be the 32-character Cloudflare account id').optional(),
+  CLOUDFLARE_API_TOKEN: z.string().min(20).max(400).optional(),                // a token with Workers AI permission; read only by the backend
+  ALEX_AI_MODEL: z.string().regex(/^@(cf|hf)\/[A-Za-z0-9._\/-]{3,120}$/, 'must be a Workers AI model id such as @cf/meta/llama-3.3-70b-instruct-fp8-fast').default('@cf/meta/llama-3.3-70b-instruct-fp8-fast'),
+  ALEX_AI_API_URL: z.string().url().default('https://api.cloudflare.com/client/v4'),   // tests point it at a local stand-in
+  ALEX_AI_TIMEOUT_MS: int(1000, 60000, 25000),
+  ALEX_AI_MAX_OUTPUT_TOKENS: int(64, 2048, 700),
+  ALEX_DAILY_AI_LIMIT: int(0, 10000, 25),                                     // AI conversation turns per account per UTC day; 0 = AI off (Core only)
+  ALEX_GLOBAL_DAILY_AI_CALLS: int(0, 1000000, 400),                           // provider calls per UTC day for ALL accounts (protects the free Cloudflare allocation)
+  ALEX_MAX_MESSAGE_CHARS: int(50, 4000, 1000),
+  ALEX_MAX_TOOL_ROUNDS: int(1, 6, 4),                                         // read-tool rounds inside one turn
+  ALEX_PROPOSAL_TTL_SECONDS: int(30, 3600, 300),
+  ALEX_EMAILS_PER_DAY: int(0, 50, 5),                                         // conversation summaries one account may email itself per UTC day
+  RATE_LIMIT_ALEX_MAX: int(1, 100000, 120),                                   // Alex requests, per IP per 15 minutes
+  RATE_LIMIT_ALEX_MESSAGE_MAX: int(1, 100000, 40),                            // messages that can start AI work, per IP per 15 minutes                                    // sending attempts per message for temporary failures (same idempotency key every time)
 
   // Continue with Google (1.5.0 Phase 7). Everything is optional: with no client id the feature reports itself as "not configured" and nothing else changes.
   // Two OAuth clients exist at Google: a "Web application" client (the website's Petali ID, the backend is the confidential client) and a "Desktop app"
@@ -114,13 +140,16 @@ export type Config = {
   refreshIdleDays: number;
   sessionMaxDays: number;
   argon2: { memoryCost: number; timeCost: number; parallelism: number };
-  rateLimit: { register: number; login: number; refresh: number; sensitive: number; general: number; sync: number; devices: number; deviceRemove: number; family: number; familyInvite: number };
+  rateLimit: { register: number; login: number; refresh: number; sensitive: number; general: number; sync: number; devices: number; deviceRemove: number; family: number; familyInvite: number; alex: number; alexMessage: number };
   sync: { userQuotaBytes: number; maxOpsPerPush: number };
   family: { inviteTtlMs: number; transferTtlMs: number; maxMembers: number; maxPendingInvitations: number };
+  age: { consentAge: number; adultAge: number; consentRequestTtlMs: number; consentValidityMs: number };
   loginLockThreshold: number;
   web: { allowedOrigins: string[]; cookiePath: string; cookieSecure: boolean; cookieName: string; rateLimit: number };
   google: { web: { clientId: string; clientSecret: string; redirectUri: string } | null; desktop: { clientId: string; clientSecret: string } | null; cookiePath: string; authUrl: string; tokenUrl: string; jwksUrl: string; issuers: string[] };
   email: { provider: 'none' | 'resend'; apiKey: string | null; apiUrl: string; from: string | null; replyTo: string | null; timeoutMs: number; verifyBaseUrl: string; verifyTtlMs: number; enforceFrom: number | null };
+  alex: { from: string | null; replyTo: string | null; domain: string | null; maxAttempts: number };
+  assistant: { ai: { accountId: string | null; apiToken: string | null; model: string; apiUrl: string; timeoutMs: number; maxOutputTokens: number }; dailyAiLimit: number; globalDailyAiCalls: number; maxMessageChars: number; maxToolRounds: number; proposalTtlSeconds: number; emailsPerDay: number };
 };
 
 export class ConfigError extends Error {}
@@ -183,6 +212,17 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   }
   if (e.NODE_ENV === 'production' && e.EMAIL_PROVIDER !== 'none' && !/^https:\/\//.test(verifyBase)) throw new ConfigError('Invalid configuration:\n  - EMAIL_VERIFY_BASE_URL: production links must be https');
 
+  // Alex sender: validated here so a typo fails at start-up, not when the first message is rejected by the provider.
+  const alexDomain = e.ALEX_EMAIL_DOMAIN ? e.ALEX_EMAIL_DOMAIN.trim().toLowerCase() : null;
+  if (alexDomain && !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(alexDomain)) throw new ConfigError('Invalid configuration:\n  - ALEX_EMAIL_DOMAIN: must be a plain domain name such as alex.example.com');
+  if (e.ALEX_EMAIL_FROM) {
+    if (e.EMAIL_PROVIDER === 'none') throw new ConfigError('Invalid configuration:\n  - ALEX_EMAIL_FROM: needs EMAIL_PROVIDER=resend and EMAIL_API_KEY (Alex sends through the same Resend account)');
+    const addr = parseMailbox(e.ALEX_EMAIL_FROM);
+    if (!addr) throw new ConfigError('Invalid configuration:\n  - ALEX_EMAIL_FROM: must look like "Alex <name@domain>" or "name@domain"');
+    if (alexDomain && addr.domain !== alexDomain && !addr.domain.endsWith(`.${alexDomain}`)) throw new ConfigError('Invalid configuration:\n  - ALEX_EMAIL_FROM: the address must be on ALEX_EMAIL_DOMAIN (a domain verified in Resend)');
+  }
+  if (e.ALEX_EMAIL_REPLY_TO && !parseMailbox(e.ALEX_EMAIL_REPLY_TO)) throw new ConfigError('Invalid configuration:\n  - ALEX_EMAIL_REPLY_TO: must look like "name@domain"');
+
   const GOOGLE_DEFAULTS = { authUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token', jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs', issuers: ['https://accounts.google.com', 'accounts.google.com'] };
   const overridden = !!(e.GOOGLE_AUTH_URL || e.GOOGLE_TOKEN_URL || e.GOOGLE_JWKS_URL || e.GOOGLE_ISSUERS);
   if (overridden && e.NODE_ENV === 'production') throw new ConfigError('Invalid configuration:\n  - GOOGLE_AUTH_URL / GOOGLE_TOKEN_URL / GOOGLE_JWKS_URL / GOOGLE_ISSUERS: may only be set outside production (production always uses Google\'s own endpoints)');
@@ -240,8 +280,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       deviceRemove: e.RATE_LIMIT_DEVICE_REMOVE_MAX,
       family: e.RATE_LIMIT_FAMILY_MAX,
       familyInvite: e.RATE_LIMIT_FAMILY_INVITE_MAX,
+      alex: e.RATE_LIMIT_ALEX_MAX,
+      alexMessage: e.RATE_LIMIT_ALEX_MESSAGE_MAX,
     },
     family: { inviteTtlMs: e.FAMILY_INVITE_TTL_DAYS * 86_400_000, transferTtlMs: e.FAMILY_TRANSFER_TTL_DAYS * 86_400_000, maxMembers: e.FAMILY_MAX_MEMBERS, maxPendingInvitations: e.FAMILY_MAX_PENDING_INVITATIONS },
+    age: { consentAge: e.AGE_CONSENT_AGE, adultAge: e.AGE_ADULT_AGE, consentRequestTtlMs: e.PARENTAL_CONSENT_REQUEST_TTL_DAYS * 86_400_000, consentValidityMs: e.PARENTAL_CONSENT_VALIDITY_DAYS * 86_400_000 },
     sync: {
       userQuotaBytes: e.SYNC_USER_QUOTA_MB * 1024 * 1024,
       maxOpsPerPush: e.SYNC_MAX_OPS_PER_PUSH,
@@ -250,5 +293,18 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
     web: { allowedOrigins: origins, cookiePath: e.WEB_COOKIE_PATH, cookieSecure, cookieName: cookieSecure ? '__Secure-petali_rt' : 'petali_rt', rateLimit: e.RATE_LIMIT_WEB_MAX },
     google,
     email: { provider: e.EMAIL_PROVIDER, apiKey: e.EMAIL_API_KEY ?? null, apiUrl: e.EMAIL_API_URL.replace(/\/+$/, ''), from: e.EMAIL_FROM ?? null, replyTo: e.EMAIL_REPLY_TO ?? null, timeoutMs: e.EMAIL_TIMEOUT_MS, verifyBaseUrl: verifyBase, verifyTtlMs: e.EMAIL_VERIFY_TTL_HOURS * 3_600_000, enforceFrom },
+    assistant: {
+      ai: { accountId: e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_API_TOKEN ? e.CLOUDFLARE_ACCOUNT_ID : null, apiToken: e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_API_TOKEN ? e.CLOUDFLARE_API_TOKEN : null, model: e.ALEX_AI_MODEL, apiUrl: e.ALEX_AI_API_URL.replace(/\/+$/, ''), timeoutMs: e.ALEX_AI_TIMEOUT_MS, maxOutputTokens: e.ALEX_AI_MAX_OUTPUT_TOKENS },
+      dailyAiLimit: e.ALEX_DAILY_AI_LIMIT, globalDailyAiCalls: e.ALEX_GLOBAL_DAILY_AI_CALLS, maxMessageChars: e.ALEX_MAX_MESSAGE_CHARS, maxToolRounds: e.ALEX_MAX_TOOL_ROUNDS, proposalTtlSeconds: e.ALEX_PROPOSAL_TTL_SECONDS, emailsPerDay: e.ALEX_EMAILS_PER_DAY,
+    },
+    alex: { from: e.ALEX_EMAIL_FROM ?? null, replyTo: e.ALEX_EMAIL_REPLY_TO ?? null, domain: alexDomain, maxAttempts: e.ALEX_EMAIL_MAX_ATTEMPTS },
   };
+}
+
+// "Name <local@domain>" or "local@domain" -> { address, domain } or null. No control characters (header injection), one address only.
+export function parseMailbox(value: string): { address: string; domain: string } | null {
+  const m = /^(?:[^<>\r\n\0,;]*<([^<>\r\n\0,;\s]+)>|([^<>\r\n\0,;\s]+))\s*$/.exec(value.trim());
+  const address = (m?.[1] ?? m?.[2] ?? '').toLowerCase();
+  const at = /^([a-z0-9._%+-]{1,64})@((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/.exec(address);
+  return at ? { address, domain: at[2] as string } : null;
 }

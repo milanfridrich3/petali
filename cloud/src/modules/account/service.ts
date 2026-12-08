@@ -1,10 +1,14 @@
 import type { Pool } from 'pg';
 import { isUniqueViolation, withTransaction } from '../../db/pool';
 import { normalizeEmail } from '../../lib/email';
-import { badRequest, conflict, notFound } from '../../lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { sha256Hex } from '../../lib/crypto';
+import type { Logger } from '../../lib/logger';
+import type { Mailer } from '../../lib/mailer';
+import { accountDeletedEmail } from '../../lib/email-templates';
 import { passwordProblem, type PasswordHasher } from '../auth/passwords';
 import type { AuthService, ClientInfo } from '../auth/service';
-import { toSessionDto, toUserDto, type SessionRow, type UserRow } from './dto';
+import { toSessionDto, type SessionRow, type UserRow } from './dto';
 
 // Cloud account preferences (schema version 1). Only keys listed here are ever stored; they are preferences of the
 // ACCOUNT and are kept in Petali Cloud, separate from the local settings of the desktop app.
@@ -20,8 +24,13 @@ function normalizeSettings(raw: unknown): AccountSettings {
   };
 }
 
-export function createAccountService(deps: { pool: Pool; auth: AuthService; hasher: PasswordHasher }) {
+// A Google-created account has no password to confirm a deletion with, so it must have signed in very recently instead.
+export const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+export function createAccountService(deps: { pool: Pool; auth: AuthService; hasher: PasswordHasher; mailer?: Mailer; log?: Logger; now?: () => number }) {
   const { pool, auth, hasher } = deps;
+  const toUserDto = (u: UserRow) => auth.userDto(u);
+  const clock = deps.now ?? Date.now;
 
   // Every query below is scoped by the user id taken from the VERIFIED access token. No identifier supplied by the
   // client in a body, path or query is ever used to decide whose data is read or changed.
@@ -134,13 +143,83 @@ export function createAccountService(deps: { pool: Pool; auth: AuthService; hash
     return toUserDto(r.rows[0] as UserRow);
   }
 
+
+  // ---- Account deletion (Phase 1 stabilization) ------------------------------------------------------------------------------------------------------------
+  // The whole erasure is ONE transaction: it either completes or leaves the account exactly as it was (a crash, a timeout or an error half-way never
+  // leaves a half-deleted account). Order matters:
+  //   1. lock the user row (a second deletion / email change / password change waits, then finds the account gone),
+  //   2. settle the family relationship (an owner with other members must hand over first; a sole owner's family ends with the account),
+  //   3. clean up rows that point at the user WITHOUT cascading (proposals, invitations, audit entries, throttles),
+  //   4. delete the users row: ON DELETE CASCADE removes sessions, devices, synced documents, settings, security events, Google link, family membership,
+  //   5. leave one anonymous tombstone (hash of the Petali ID only).
+  // Sessions go with the user row, so every access token (the server checks the session on each request) and refresh token stops working at once.
+  async function deleteAccount(userId: string, sessionId: string, input: { password?: string | undefined; confirmPetaliId: string }, client: ClientInfo) {
+    const user = await getUserRow(userId);
+    if (input.confirmPetaliId.trim().toUpperCase() !== user.petali_id) throw badRequest('confirmation_mismatch', 'The Petali ID you typed does not match this account.');
+    if (user.password_usable === false) {
+      const s = await pool.query<{ created_at: Date }>('SELECT created_at FROM sessions WHERE id = $1 AND user_id = $2', [sessionId, userId]);
+      const created = s.rows[0]?.created_at;
+      if (!created || clock() - created.getTime() > RECENT_SIGN_IN_MS) throw forbidden('recent_sign_in_required', 'For your safety, sign out and sign in again with Google, then delete the account within 10 minutes.');
+    } else {
+      if (!input.password) throw badRequest('password_required', 'Enter your password to confirm.');
+      await auth.verifyCurrentPassword(user, input.password);
+    }
+    const recipient = { email: user.email, displayName: user.display_name };
+    const result = await withTransaction(pool, async (tx) => {
+      const locked = (await tx.query<UserRow>('SELECT * FROM users WHERE id = $1 FOR UPDATE', [userId])).rows[0];
+      if (!locked) throw notFound('account_not_found', 'Account not found.');
+
+      // 2. family
+      const mem = (await tx.query<{ id: string; family_id: string; is_owner: boolean; role: string }>('SELECT id, family_id, is_owner, role FROM family_members WHERE user_id = $1 FOR UPDATE', [userId])).rows[0];
+      if (mem) {
+        const others = Number((await tx.query<{ n: string }>('SELECT count(*) AS n FROM family_members WHERE family_id = $1 AND user_id <> $2', [mem.family_id, userId])).rows[0]?.n ?? 0);
+        if (mem.is_owner && others > 0) throw conflict('family_owner_must_transfer', 'You own a family that has other members. Transfer the ownership to another parent, or dissolve the family, before deleting your account.');
+        if (mem.is_owner) {
+          // The last member: the family ends with the account, and so does its history (it only describes this one person).
+          await tx.query('DELETE FROM family_audit_log WHERE family_id = $1', [mem.family_id]);
+          await tx.query('DELETE FROM families WHERE id = $1', [mem.family_id]);
+        } else {
+          await tx.query(`INSERT INTO family_audit_log (family_id, actor_user_id, target_user_id, action, audience, detail) VALUES ($1, NULL, NULL, 'member_left', 'family', $2::jsonb)`, [mem.family_id, JSON.stringify({ role: mem.role, reason: 'account_deleted' })]);
+        }
+      }
+      // 2b. the family links of this account's own computers go first: during the cascade of step 4 the family_devices trigger would otherwise see a link whose member or computer is
+      //     already gone and refuse the whole deletion (found while testing parental rules: a family member with a linked computer could not delete their account).
+      await tx.query('DELETE FROM family_devices WHERE member_id IN (SELECT id FROM family_members WHERE user_id = $1)', [userId]);
+      // 3. rows that point at the user without cascading
+      // Rules this parent set for a child stay in force and stay parent-set: they pass to the family owner (otherwise the deleted account's id would turn into NULL and the rule would
+      // look like the child's own, which the child could then switch off). Rows from before 1.7.0 that are still 'pending' are read as active, so they are activated, not deleted.
+      await tx.query(`UPDATE family_wellbeing_rules r SET proposed_by = o.user_id, status = 'active', pending_config = NULL, pending_by = NULL FROM family_members o WHERE o.family_id = r.family_id AND o.is_owner AND o.user_id <> $1::uuid AND r.proposed_by = $1::uuid`, [userId]);
+      await tx.query('UPDATE family_wellbeing_rules SET pending_config = NULL, pending_by = NULL WHERE pending_by = $1', [userId]);       // a proposed change by the deleted parent
+      await tx.query(`DELETE FROM family_invitations WHERE invited_by = $1 AND status = 'pending'`, [userId]);                             // open invitations sent by the deleted account
+      await tx.query('DELETE FROM family_invitations WHERE invitee_email_normalized = $1', [locked.email_normalized]);                     // invitations addressed to its email
+      await tx.query(`DELETE FROM family_audit_log WHERE (actor_user_id = $1 OR target_user_id = $1) AND audience = 'actor'`, [userId]);
+      await tx.query('UPDATE family_audit_log SET ip_address = NULL WHERE actor_user_id = $1 OR target_user_id = $1', [userId]);           // the FK then turns both ids into NULL
+      await auth.clearThrottles(tx, userId, locked.email_normalized);
+      // 3b. children this account approved lose their parental consent (they stay restricted until another adult approves); the consent rows of THIS account as a child go with it (cascade)
+      await tx.query(`UPDATE parental_consents SET status = 'withdrawn', withdrawn_at = now(), withdrawn_reason = 'parent_account_deleted', code_hash = NULL WHERE parent_user_id = $1 AND status = 'approved'`, [userId]);
+      // 4. the account itself (cascades)
+      await tx.query('DELETE FROM users WHERE id = $1', [userId]);
+      // 5. anonymous tombstone
+      const t = await tx.query<{ deleted_at: Date }>(`INSERT INTO account_deletions (petali_id_hash, method) VALUES ($1, 'self_service') RETURNING deleted_at`, [sha256Hex(locked.petali_id)]);
+      return { deletedAt: (t.rows[0] as { deleted_at: Date }).deleted_at };
+    });
+    void client;
+    // Best effort, after the commit: a security notice to the address the account used. The address is not kept anywhere; a mail problem never undoes the deletion.
+    if (deps.mailer?.configured) {
+      try { await deps.mailer.send({ to: recipient.email, ...accountDeletedEmail({ displayName: recipient.displayName }) }); }
+      catch { deps.log?.warn('account deletion notice could not be sent'); }
+    }
+    deps.log?.info({ event: 'account_deleted' }, 'account deleted');
+    return { deleted: true as const, deletedAt: result.deletedAt.toISOString() };
+  }
+
   async function listSecurityEvents(userId: string, limit: number) {
     const r = await pool.query<{ type: string; ip_address: string | null; user_agent: string | null; detail: string | null; created_at: Date }>(
       'SELECT type, ip_address, user_agent, detail, created_at FROM security_events WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2', [userId, limit]);
     return r.rows.map((e) => ({ type: e.type, ipAddress: e.ip_address, detail: e.detail, createdAt: e.created_at.toISOString() }));
   }
 
-  return { getProfile, updateProfile, changeEmail, changePassword, getSettings, updateSettings, listSessions, revokeSession, revokeOtherSessions, requestDeletion, cancelDeletion, listSecurityEvents };
+  return { getProfile, updateProfile, changeEmail, changePassword, getSettings, updateSettings, listSessions, revokeSession, revokeOtherSessions, requestDeletion, cancelDeletion, deleteAccount, listSecurityEvents };
 }
 
 export type AccountService = ReturnType<typeof createAccountService>;

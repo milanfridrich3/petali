@@ -6,6 +6,7 @@ import { normalizeEmail } from '../../lib/email';
 import { badRequest, conflict, forbidden, tooMany, unauthorized } from '../../lib/errors';
 import type { Logger } from '../../lib/logger';
 import { generatePetaliId } from '../../lib/petali-id';
+import { assertPolicy, parseDateOfBirth } from '../../lib/age-policy';
 import { toUserDto, type UserDto, type UserRow } from '../account/dto';
 import { passwordProblem, type PasswordHasher } from './passwords';
 import type { TokenService } from './tokens';
@@ -38,6 +39,8 @@ export function createAuthService(deps: AuthDeps) {
   const { pool, config, hasher, tokens, log } = deps;
   const now = deps.now ?? Date.now;
   const generateId = deps.generateId ?? generatePetaliId;
+  const ageCtx = { policy: assertPolicy({ consentAge: config.age.consentAge, adultAge: config.age.adultAge }), now };
+  const userDto = (u: UserRow) => toUserDto(u, ageCtx);
 
   async function recordEvent(db: Db, userId: string, type: SecurityEventType, client: ClientInfo, sessionId: string | null = null, detail: string | null = null): Promise<void> {
     try {
@@ -70,6 +73,11 @@ export function createAuthService(deps: AuthDeps) {
 
   const clearFailures = (scope: string) => pool.query('DELETE FROM login_throttle WHERE key_hash = $1', [throttleKey(scope)]);
 
+  // Used by account deletion: nothing keyed by the deleted account's email (or id) may outlive it.
+  async function clearThrottles(db: Db, userId: string, emailNormalized: string): Promise<void> {
+    await db.query('DELETE FROM login_throttle WHERE key_hash = ANY($1::text[])', [[throttleKey(`login:${emailNormalized}`), throttleKey(`reauth:${userId}`)]]);
+  }
+
   // --- sessions -----------------------------------------------------------------------------------------------------
   async function createSession(db: Db, user: UserRow, client: ClientInfo, deviceLabel: string | null): Promise<TokenBundle> {
     const refresh = newOpaqueToken('ptr');
@@ -87,7 +95,14 @@ export function createAuthService(deps: AuthDeps) {
   }
 
   // --- register -----------------------------------------------------------------------------------------------------
-  async function register(input: { email: string; password: string; displayName?: string | undefined; deviceLabel?: string | undefined }, client: ClientInfo): Promise<AuthResult> {
+  async function register(input: { email: string; password: string; dateOfBirth?: string | undefined; displayName?: string | undefined; deviceLabel?: string | undefined }, client: ClientInfo): Promise<AuthResult> {
+    // Compatibility: a client older than 1.7.0 does not send a date of birth. The account is still created, but flagged so that sync, devices and family stay
+    // locked until the date is given (PUT /v1/consent/date-of-birth). A date that IS sent must be valid, or the request fails.
+    const dob = input.dateOfBirth === undefined ? ({ ok: true, value: null } as const) : parseDateOfBirth(input.dateOfBirth, new Date(now()));
+    if (!dob.ok) {
+      const msg = { format: 'Enter the date of birth as YYYY-MM-DD.', invalid_date: 'That date does not exist.', future: 'The date of birth cannot be in the future.', too_old: 'Enter a valid date of birth.' }[dob.reason];
+      throw badRequest('invalid_date_of_birth', msg, { fields: [{ field: 'dateOfBirth', message: msg }] });
+    }
     const email = input.email.trim();
     const normalized = normalizeEmail(email);
     const problem = passwordProblem(input.password, email);
@@ -98,13 +113,13 @@ export function createAuthService(deps: AuthDeps) {
       try {
         return await withTransaction(pool, async (tx) => {
           const ins = await tx.query<UserRow>(
-            `INSERT INTO users (petali_id, email, email_normalized, password_hash, display_name) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-            [generateId(), email, normalized, passwordHash, input.displayName ?? null]);
+            `INSERT INTO users (petali_id, email, email_normalized, password_hash, display_name, date_of_birth, dob_required) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+            [generateId(), email, normalized, passwordHash, input.displayName ?? null, dob.value, dob.value === null]);
           const user = ins.rows[0] as UserRow;
           await tx.query('INSERT INTO account_settings (user_id) VALUES ($1)', [user.id]);
           const bundle = await createSession(tx, user, client, input.deviceLabel ?? null);
           await recordEvent(tx, user.id, 'register', client, bundle.sessionId);
-          return { user: toUserDto(user), tokens: bundle };
+          return { user: userDto(user), tokens: bundle };
         });
       } catch (err) {
         if (isUniqueViolation(err, 'users_email_normalized_key')) throw conflict('email_taken', 'An account with this email already exists.');
@@ -143,7 +158,7 @@ export function createAuthService(deps: AuthDeps) {
       await recordEvent(tx, user.id, 'login', client, b.sessionId);
       return b;
     });
-    return { user: toUserDto(user), tokens: bundle };
+    return { user: userDto(user), tokens: bundle };
   }
 
   // --- refresh (rotation + reuse detection) -------------------------------------------------------------------------
@@ -170,7 +185,7 @@ export function createAuthService(deps: AuthDeps) {
         const u0 = await tx.query<UserRow>('SELECT * FROM users WHERE id = $1', [s.user_id]);
         if (!u0.rows[0]) return bad();
         const access0 = await tokens.issue({ userId: s.user_id, sessionId: s.id });
-        return { kind: 'ok', result: { user: toUserDto(u0.rows[0]), tokens: { tokenType: 'Bearer', accessToken: access0.token, accessTokenExpiresAt: access0.expiresAt.toISOString(), refreshToken: nextRefreshToken as string, refreshTokenExpiresAt: s.expires_at.toISOString(), sessionId: s.id } } };
+        return { kind: 'ok', result: { user: userDto(u0.rows[0] as UserRow), tokens: { tokenType: 'Bearer', accessToken: access0.token, accessTokenExpiresAt: access0.expiresAt.toISOString(), refreshToken: nextRefreshToken as string, refreshTokenExpiresAt: s.expires_at.toISOString(), sessionId: s.id } } };
       }
       if (s.refresh_hash !== hash) {
         // An OLD token of this session came back: either a client bug or a stolen copy. Either way the whole
@@ -198,7 +213,7 @@ export function createAuthService(deps: AuthDeps) {
       await tx.query('UPDATE sessions SET previous_refresh_hash = refresh_hash, refresh_hash = $2, last_used_at = $3, expires_at = $4, ip_address = COALESCE($5, ip_address) WHERE id = $1',
         [s.id, sha256Hex(next), new Date(t), expires, client.ip]);
       const access = await tokens.issue({ userId: user.id, sessionId: s.id });
-      return { kind: 'ok', result: { user: toUserDto(user), tokens: { tokenType: 'Bearer', accessToken: access.token, accessTokenExpiresAt: access.expiresAt.toISOString(), refreshToken: next, refreshTokenExpiresAt: expires.toISOString(), sessionId: s.id } } };
+      return { kind: 'ok', result: { user: userDto(user), tokens: { tokenType: 'Bearer', accessToken: access.token, accessTokenExpiresAt: access.expiresAt.toISOString(), refreshToken: next, refreshTokenExpiresAt: expires.toISOString(), sessionId: s.id } } };
     });
     if (outcome.kind === 'fail') throw outcome.error;
     return outcome.result;
@@ -243,7 +258,7 @@ export function createAuthService(deps: AuthDeps) {
     await clearFailures(scope);
   }
 
-  return { register, login, refresh, logoutSession, logoutByRefreshToken, authenticate, verifyCurrentPassword, recordEvent, createSession };
+  return { userDto, register, login, refresh, logoutSession, logoutByRefreshToken, authenticate, verifyCurrentPassword, recordEvent, createSession, clearThrottles };
 }
 
 export type AuthService = ReturnType<typeof createAuthService>;

@@ -6,6 +6,7 @@ import { parseBody } from '../../http/validate';
 import { badRequest } from '../../lib/errors';
 import type { AuthService } from '../auth/service';
 import type { VerificationService } from '../auth/verification';
+import type { ConsentService } from '../consent/service';
 import type { SyncService } from './service';
 import { isAllowedText } from '../../lib/moderation';
 
@@ -25,12 +26,13 @@ const opSchema = z.strictObject({
 });
 const pushSchema = z.strictObject({ deviceId: UUID, epoch: z.number().int().min(1).max(1_000_000), ops: z.array(opSchema).min(0).max(500) });
 
-export function syncRoutes(auth: AuthService, sync: SyncService, config: Config, verification: VerificationService): Router {
+export function syncRoutes(auth: AuthService, sync: SyncService, config: Config, verification: VerificationService, consent: ConsentService): Router {
   const r = Router();
   r.use(limiter(config.rateLimit.sync, 900_000));
   r.use(express.json({ limit: '4mb', strict: true, type: 'application/json' }));   // documents are larger than the 16 KB default of the other endpoints
   r.use(requireAuth(auth));
   r.use(verification.gate);
+  r.use(consent.gate);
   const uid = (req: { auth?: { userId: string } }) => (req.auth as { userId: string }).userId;
   const sid = (req: { auth?: { sessionId: string } }) => (req.auth as { sessionId: string }).sessionId;
 

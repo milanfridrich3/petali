@@ -24,6 +24,17 @@
 # ---- Support Petali: the standalone public page ------------------------------------------------------------------------------------------
 # /support (with or without a trailing slash) is answered with support.html (status 200 = a rewrite; the address bar keeps /support). The page has no relation to
 # Petali ID: its code lives in support-assets/ and it only reads /support-config.json.
+# ---- Legal pages: /privacy and /terms are the static, bilingual privacy.html / terms.html (generated from legal/*.md by tools/build-legal.mjs) ------------------
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy.html"
+  status = 200
+
+[[redirects]]
+  from = "/terms"
+  to = "/terms.html"
+  status = 200
+
 [[redirects]]
   from = "/support"
   to = "/support.html"

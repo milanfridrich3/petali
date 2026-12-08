@@ -25,7 +25,7 @@ import { CHALLENGE_RE, STATE_RE, challengeFor, newOauthValue, safeEqual, type Go
 // There is deliberately NO CORS: the site reaches this API through its own same-origin proxy (see PETALI-WEB.md).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WEB_LABEL = 'Petali Web';
-const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, displayName: displayNameField.optional() });
+const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, dateOfBirth: z.string().trim().min(8, 'Required').max(10).optional(), displayName: displayNameField.optional() });
 const loginSchema = z.strictObject({ email: emailField, password: loginPasswordField });
 
 export function readCookie(header: string | undefined, name: string): string | null {

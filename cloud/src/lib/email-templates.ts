@@ -62,3 +62,13 @@ export function familyInvitationEmail({ inviterName, familyName, role, code, ttl
 </table></td></tr></table></body></html>`;
   return { subject, text, html };
 }
+
+export function accountDeletedEmail({ displayName }: { displayName: string | null }): { subject: string; text: string; html: string } {
+  const hello = displayName ? `Hi ${displayName},` : 'Hi,';
+  const subject = 'Your Petali account was deleted';
+  const text = [hello, '', 'Your Petali ID and the data stored in Petali Cloud for it (computers, synchronised history, settings and sign-ins) have been permanently deleted.',
+    'Petali on your computer keeps working with the data stored on that computer.', '',
+    'If you did not do this, change the password of this email address right away: someone with your Petali password and ID made the request. This message is the only thing we send about it, and we do not keep your address.', '', 'Petali'].join('\n');
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(subject)}</title></head><body style="margin:0;padding:24px;background:#ebf5e9;font-family:Manrope,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#17312c;"><div style="max-width:480px;margin:0 auto;background:#f9fbf5;border:1px solid #cce8cc;border-radius:18px;padding:26px 28px;line-height:1.6;font-size:15px;"><p style="font-size:20px;font-weight:700;margin:0 0 10px;">Your Petali account was deleted</p><p>${esc(hello)}</p><p>Your Petali ID and the data stored in Petali Cloud for it (computers, synchronised history, settings and sign-ins) have been permanently deleted. Petali on your computer keeps working with the data stored on that computer.</p><p style="color:#55706a;font-size:13px;">If you did not do this, change the password of this email address right away: someone with your Petali password and ID made the request. We do not keep your address.</p></div></body></html>`;
+  return { subject, text, html };
+}

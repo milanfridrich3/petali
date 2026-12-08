@@ -6,6 +6,7 @@ import { parseBody, validateParam } from '../../http/validate';
 import { badRequest } from '../../lib/errors';
 import type { AuthService } from '../auth/service';
 import type { VerificationService } from '../auth/verification';
+import type { ConsentService } from '../consent/service';
 import type { DeviceService } from './service';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -15,11 +16,12 @@ const displayName = z.string().max(400).transform((s) => s.normalize('NFC').repl
 const renameSchema = z.strictObject({ name: displayName, clientUpdatedAt: z.string().min(20).max(40).optional() });
 const removeSchema = z.strictObject({ confirm: z.literal(true, { error: 'confirm must be true.' }), currentDeviceId: UUID.optional(), allowCurrent: z.boolean().optional(), deleteCloudHistory: z.boolean().optional() });
 
-export function deviceRoutes(auth: AuthService, devices: DeviceService, config: Config, verification: VerificationService): Router {
+export function deviceRoutes(auth: AuthService, devices: DeviceService, config: Config, verification: VerificationService, consent: ConsentService): Router {
   const r = Router();
   r.use(limiter(config.rateLimit.devices, 900_000));
   r.use(requireAuth(auth));
   r.use(verification.gate);
+  r.use(consent.gate);
   const uid = (req: { auth?: { userId: string } }) => (req.auth as { userId: string }).userId;
   const sid = (req: { auth?: { sessionId: string } }) => (req.auth as { sessionId: string }).sessionId;
   const id = validateParam('id', UUID_RE);

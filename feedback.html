@@ -169,6 +169,7 @@
         </div>
 
         <button class="btn" type="submit" id="submitBtn">Send feedback</button>
+        <p style="margin:12px 0 0;font-size:13px;opacity:.8">Your message (and any contact detail you add) is sent through the FormSubmit service to the developer's mailbox. See the <a href="/privacy">Privacy Policy</a>.</p>
         <div class="status" id="statusMsg"></div>
       </form>
 
@@ -230,7 +231,7 @@
         throw new Error('Request failed');
       }
     } catch (err) {
-      statusMsg.textContent = 'Something went wrong sending that — please try again, or email milan.fridrich3@gmail.com directly.';
+      statusMsg.textContent = 'Something went wrong sending that — please try again, or email petali-support@googlegroups.com directly.';
       statusMsg.className = 'status error';
       statusMsg.style.display = 'block';
       submitBtn.disabled = false;

@@ -14,6 +14,7 @@ const emailSchema = z.strictObject({ newEmail: emailField, currentPassword: logi
 const passwordSchema = z.strictObject({ currentPassword: loginPasswordField, newPassword: newPasswordField });
 const settingsSchema = z.strictObject({ language: z.enum(['cs', 'en']).nullable().optional(), securityAlerts: z.boolean().optional() });
 const deletionSchema = z.strictObject({ password: loginPasswordField });
+const deleteSchema = z.strictObject({ password: loginPasswordField.optional(), confirmPetaliId: z.string().trim().min(4).max(32) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function accountRoutes(auth: AuthService, account: AccountService, config: Config, verification: VerificationService): Router {
@@ -78,7 +79,19 @@ export function accountRoutes(auth: AuthService, account: AccountService, config
     } catch (e) { next(e); }
   });
 
-  // Account deletion is only PREPARED in this phase: the request is recorded and can be cancelled; nothing is erased yet.
+  // Real, immediate, irreversible deletion (Phase 1 stabilization). POST (not DELETE) so that the confirmation body survives every proxy. Needs the Petali ID typed
+  // by the owner and, for password accounts, the password (a Google-only account must have signed in within the last 10 minutes instead).
+  r.post('/delete', sensitive, async (req, res, next) => {
+    try {
+      const a = me(req);
+      const body = parseBody(deleteSchema, req);
+      const out = await account.deleteAccount(a.userId, a.sessionId, { password: body.password, confirmPetaliId: body.confirmPetaliId }, clientInfo(req));
+      verification.forgetVerified(a.userId);
+      res.json(out);
+    } catch (e) { next(e); }
+  });
+
+  // The older "request" pair is kept so installed 1.6.0/1.6.1 apps keep working; it only records a request and never erases anything.
   r.post('/deletion-request', sensitive, async (req, res, next) => {
     try { const a = me(req); res.json({ user: await account.requestDeletion(a.userId, a.sessionId, parseBody(deletionSchema, req).password, clientInfo(req)) }); } catch (e) { next(e); }
   });
