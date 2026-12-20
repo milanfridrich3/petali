@@ -24,6 +24,17 @@
 # ---- Support Petali: the standalone public page ------------------------------------------------------------------------------------------
 # /support (with or without a trailing slash) is answered with support.html (status 200 = a rewrite; the address bar keeps /support). The page has no relation to
 # Petali ID: its code lives in support-assets/ and it only reads /support-config.json.
+# ---- Legal pages: /privacy and /terms are the static, bilingual privacy.html / terms.html (generated from legal/*.md by tools/build-legal.mjs) ------------------
+[[redirects]]
+  from = "/privacy"
+  to = "/privacy.html"
+  status = 200
+
+[[redirects]]
+  from = "/terms"
+  to = "/terms.html"
+  status = 200
+
 [[redirects]]
   from = "/support"
   to = "/support.html"
@@ -83,10 +94,10 @@
   force = true
 
 # ---- headers ------------------------------------------------------------------------------------------------------------------------
+# The Content-Security-Policy for the WHOLE site (marketing pages, Support, Feedback, legal pages and Petali ID) is set once, in the last block of this file ("for = /*").
 [[headers]]
   for = "/id/*"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "same-origin"
     X-Frame-Options = "DENY"
@@ -120,12 +131,16 @@
     Cache-Control = "no-store"
     Content-Type = "application/json; charset=utf-8"
 
-# ---- headers for the whole site (marketing pages included) ---------------------------------------------------------------------------
-# The marketing pages use inline <script>/<style> and Google Fonts and post the feedback form to formsubmit.co, so they get NO Content-Security-Policy here (a policy that
-# allows 'unsafe-inline' would protect nothing); they receive the hardening headers below. /id/* keeps its own strict Content-Security-Policy (set above) and does not rely on this block.
+# ---- headers for the whole site -------------------------------------------------------------------------------------------------------
+# Content-Security-Policy: every page has its scripts, styles and fonts in files of its own origin (assets/, fonts/, id/), so NOTHING inline is allowed: no
+# 'unsafe-inline', no 'unsafe-eval', no nonces or hashes are needed. Sizes that scripts set at run time go through the CSS object model (element.style.x = ...), which style-src
+# does not restrict. The only network access is to the same origin (the feedback form and Petali ID reach the backend through the /id/api/ proxy above); there is no third-party
+# host of any kind. data: images exist for the Support QR code and inline icons. When a page needs a new kind of resource, add the narrowest source here and extend
+# id-dev/test/csp.test.js; never loosen this policy to make something work.
 [[headers]]
   for = "/*"
   [headers.values]
+    Content-Security-Policy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
     Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"

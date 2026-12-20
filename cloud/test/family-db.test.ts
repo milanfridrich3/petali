@@ -57,7 +57,8 @@ describe('family database (migration 0005)', () => {
 
   it('configuration: safe defaults and validated limits', () => {
     const good = { DATABASE_URL: 'postgres://u:p@localhost/db', JWT_ACCESS_SECRET: 'k3Jf9sLq0Zx7VbN2mQw8TyUi5OpAsDfGhJk1LzXc' };
-    const c = loadConfig(good); assert.deepEqual(c.family, { inviteTtlMs: 7 * 86_400_000, transferTtlMs: 3 * 86_400_000, maxMembers: 12, maxPendingInvitations: 20 });
+    const c = loadConfig(good); assert.deepEqual(c.family, { inviteTtlMs: 7 * 86_400_000, transferTtlMs: 3 * 86_400_000, maxMembers: 6, maxPendingInvitations: 20 });
+    assert.throws(() => loadConfig({ ...good, FAMILY_MAX_MEMBERS: '7' }), /FAMILY_MAX_MEMBERS/, 'six is the product maximum'); assert.equal(loadConfig({ ...good, FAMILY_MAX_MEMBERS: '4' }).family.maxMembers, 4);
     assert.throws(() => loadConfig({ ...good, FAMILY_MAX_MEMBERS: '1' }), /FAMILY_MAX_MEMBERS/);
     assert.throws(() => loadConfig({ ...good, FAMILY_INVITE_TTL_DAYS: '0' }), /FAMILY_INVITE_TTL_DAYS/);
   });

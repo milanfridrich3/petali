@@ -428,6 +428,145 @@
    }
   },
   {
+   "kind": "limit",
+   "input": {
+    "scope": "total",
+    "minutes": 90,
+    "enforce": true
+   },
+   "ok": true,
+   "config": {
+    "enabled": true,
+    "scope": "total",
+    "minutes": 90,
+    "warnAtPercent": 80,
+    "deviceIds": [],
+    "enforce": true
+   }
+  },
+  {
+   "kind": "limit",
+   "input": {
+    "scope": "total",
+    "minutes": 90,
+    "enforce": false
+   },
+   "ok": true,
+   "config": {
+    "enabled": true,
+    "scope": "total",
+    "minutes": 90,
+    "warnAtPercent": 80,
+    "deviceIds": []
+   }
+  },
+  {
+   "kind": "limit",
+   "input": {
+    "scope": "app",
+    "app": "chrome.exe",
+    "minutes": 30,
+    "enforce": true
+   },
+   "ok": true,
+   "config": {
+    "enabled": true,
+    "scope": "app",
+    "minutes": 30,
+    "warnAtPercent": 80,
+    "deviceIds": [],
+    "enforce": true,
+    "app": "chrome.exe"
+   }
+  },
+  {
+   "kind": "limit",
+   "input": {
+    "scope": "total",
+    "minutes": 90,
+    "enforce": "yes"
+   },
+   "ok": false
+  },
+  {
+   "kind": "limit",
+   "input": {
+    "scope": "total",
+    "minutes": 90,
+    "enforce": 1
+   },
+   "ok": false
+  },
+  {
+   "kind": "schedule",
+   "input": {
+    "name": "Night",
+    "days": [
+     0,
+     1
+    ],
+    "start": "22:00",
+    "end": "06:00",
+    "enforce": true
+   },
+   "ok": true,
+   "config": {
+    "enabled": true,
+    "name": "Night",
+    "days": [
+     0,
+     1
+    ],
+    "start": "22:00",
+    "end": "06:00",
+    "leadMinutes": 10,
+    "deviceIds": [],
+    "enforce": true
+   }
+  },
+  {
+   "kind": "schedule",
+   "input": {
+    "days": [
+     1
+    ],
+    "start": "08:00",
+    "end": "09:00",
+    "enforce": false
+   },
+   "ok": true,
+   "config": {
+    "enabled": true,
+    "name": "",
+    "days": [
+     1
+    ],
+    "start": "08:00",
+    "end": "09:00",
+    "leadMinutes": 10,
+    "deviceIds": []
+   }
+  },
+  {
+   "kind": "schedule",
+   "input": {
+    "days": [
+     1
+    ],
+    "start": "08:00",
+    "end": "09:00",
+    "enforce": null
+   },
+   "ok": false
+  },
+  {
+   "kind": "break",
+   "input": {
+    "enforce": true
+   },
+   "ok": false
+  },
+  {
    "kind": "break",
    "input": {},
    "ok": true,

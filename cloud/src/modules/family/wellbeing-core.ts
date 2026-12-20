@@ -19,8 +19,8 @@ const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const int = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 
-export type LimitConfig = { enabled: boolean; scope: 'total' | 'category' | 'app'; category?: string; app?: string; minutes: number; warnAtPercent: number; deviceIds: string[] };
-export type ScheduleConfig = { enabled: boolean; name: string; days: number[]; start: string; end: string; leadMinutes: number; deviceIds: string[] };
+export type LimitConfig = { enabled: boolean; scope: 'total' | 'category' | 'app'; category?: string; app?: string; minutes: number; warnAtPercent: number; deviceIds: string[]; enforce?: true };
+export type ScheduleConfig = { enabled: boolean; name: string; days: number[]; start: string; end: string; leadMinutes: number; deviceIds: string[]; enforce?: true };
 export type BreakConfig = { enabled: boolean; intervalMinutes: number; breakMinutes: number; snoozeMinutes: number; style: 'notification' | 'quiet' };
 export type RuleConfig = LimitConfig | ScheduleConfig | BreakConfig;
 
@@ -46,14 +46,16 @@ export function validateConfig(kind: RuleKind, raw: unknown): { ok: true; config
   const enabled = raw['enabled'] === undefined ? true : raw['enabled'];
   if (typeof enabled !== 'boolean') return { ok: false, error: 'enabled must be true or false.' };
   if (kind === 'limit') {
-    const bad = strictKeys(raw, ['enabled', 'scope', 'category', 'app', 'minutes', 'warnAtPercent', 'deviceIds']); if (bad) return { ok: false, error: bad };
+    const bad = strictKeys(raw, ['enabled', 'scope', 'category', 'app', 'minutes', 'warnAtPercent', 'deviceIds', 'enforce']); if (bad) return { ok: false, error: bad };
     const scope = raw['scope'];
     if (scope !== 'total' && scope !== 'category' && scope !== 'app') return { ok: false, error: 'scope must be total, category or app.' };
     if (!int(raw['minutes'], 1, LIMITS.maxMinutes)) return { ok: false, error: `minutes must be a whole number from 1 to ${LIMITS.maxMinutes}.` };
     const warn = raw['warnAtPercent'] === undefined ? 80 : raw['warnAtPercent'];
     if (!int(warn, 50, 99)) return { ok: false, error: 'warnAtPercent must be from 50 to 99.' };
     const ids = deviceIds(raw['deviceIds']); if (typeof ids === 'string') return { ok: false, error: ids };
+    if (raw['enforce'] !== undefined && typeof raw['enforce'] !== 'boolean') return { ok: false, error: 'enforce must be true or false.' };
     const cfg: LimitConfig = { enabled, scope, minutes: raw['minutes'], warnAtPercent: warn, deviceIds: ids };
+    if (raw['enforce'] === true) cfg.enforce = true;
     if (scope === 'category') {
       if (typeof raw['category'] !== 'string' || !(APP_CATEGORIES as readonly string[]).includes(raw['category'])) return { ok: false, error: 'category is not a known category.' };
       cfg.category = raw['category'];
@@ -65,7 +67,7 @@ export function validateConfig(kind: RuleKind, raw: unknown): { ok: true; config
     return { ok: true, config: cfg };
   }
   if (kind === 'schedule') {
-    const bad = strictKeys(raw, ['enabled', 'name', 'days', 'start', 'end', 'leadMinutes', 'deviceIds']); if (bad) return { ok: false, error: bad };
+    const bad = strictKeys(raw, ['enabled', 'name', 'days', 'start', 'end', 'leadMinutes', 'deviceIds', 'enforce']); if (bad) return { ok: false, error: bad };
     const name = typeof raw['name'] === 'string' ? raw['name'].normalize('NFC').replace(/\s+/g, ' ').trim() : '';
     if (name.length > LIMITS.maxNameLength || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, error: 'name is too long or contains control characters.' };
     const days = raw['days'];
@@ -78,7 +80,10 @@ export function validateConfig(kind: RuleKind, raw: unknown): { ok: true; config
     const lead = raw['leadMinutes'] === undefined ? 10 : raw['leadMinutes'];
     if (!int(lead, 0, 120)) return { ok: false, error: 'leadMinutes must be from 0 to 120.' };
     const ids = deviceIds(raw['deviceIds']); if (typeof ids === 'string') return { ok: false, error: ids };
-    return { ok: true, config: { enabled, name, days: uniqueDays, start: raw['start'], end: raw['end'], leadMinutes: lead, deviceIds: ids } };
+    if (raw['enforce'] !== undefined && typeof raw['enforce'] !== 'boolean') return { ok: false, error: 'enforce must be true or false.' };
+    const sched: ScheduleConfig = { enabled, name, days: uniqueDays, start: raw['start'], end: raw['end'], leadMinutes: lead, deviceIds: ids };
+    if (raw['enforce'] === true) sched.enforce = true;
+    return { ok: true, config: sched };
   }
   const bad = strictKeys(raw, ['enabled', 'intervalMinutes', 'breakMinutes', 'snoozeMinutes', 'style']); if (bad) return { ok: false, error: bad };
   const interval = raw['intervalMinutes'] === undefined ? DEFAULT_BREAK.intervalMinutes : raw['intervalMinutes'];

@@ -1,5 +1,6 @@
 // Production readiness of the Netlify site (https://petali.netlify.app): configuration, routing, headers, no development leftovers, HTTPS-only API,
 // and the error / recovery behaviour of the API client. Static checks of the files that are deployed; nothing is deployed or contacted.
+import './helpers/inline-assets.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -38,9 +39,9 @@ describe('Netlify: security headers', () => {
   it('the whole site gets HSTS, nosniff, a referrer policy, a permissions policy and frame protection', () => {
     const h = headerFor('/*'); assert.match(h, /Strict-Transport-Security = "max-age=31536000/); assert.match(h, /X-Content-Type-Options = "nosniff"/); assert.match(h, /Referrer-Policy = "strict-origin-when-cross-origin"/); assert.match(h, /Permissions-Policy/); assert.match(h, /X-Frame-Options = "DENY"/);
   });
-  it('Petali ID has a strict Content-Security-Policy: own scripts only, no eval, no inline script, same-origin API, no framing, and nothing in the support page needs more', () => {
-    const csp = field(headerFor('/id/*'), 'Content-Security-Policy'); assert.ok(csp);
-    assert.match(csp, /default-src 'self'/); assert.match(csp, /script-src 'self'(;|$)/); assert.match(csp, /connect-src 'self'(;|$)/); assert.match(csp, /frame-ancestors 'none'/); assert.match(csp, /object-src 'none'/); assert.match(csp, /base-uri 'none'/);
+  it('the whole site (Petali ID included) has a strict Content-Security-Policy: own scripts only, no eval, no inline script, same-origin API, no framing, and nothing in the support page needs more', () => {
+    const csp = field(headerFor('/*'), 'Content-Security-Policy'); assert.ok(csp);
+    assert.match(csp, /default-src 'none'/); assert.match(csp, /script-src 'self'(;|$)/); assert.match(csp, /connect-src 'self'(;|$)/); assert.match(csp, /frame-ancestors 'none'/); assert.match(csp, /object-src 'none'/); assert.match(csp, /base-uri 'none'/);
     assert.ok(!/unsafe-eval|unsafe-inline.*script|script-src[^;]*\*/.test(csp), csp); assert.ok(!/http:/.test(csp));
     for (const f of walk(join(ROOT, 'id/js')).filter((p) => /support/.test(p))) assert.ok(!/\.style\.|setAttribute\('style'|innerHTML|eval\(|new Function/.test(readFileSync(f, 'utf8')), `${relative(ROOT, f)} must work under the CSP`);
   });

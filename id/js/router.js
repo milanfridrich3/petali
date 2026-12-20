@@ -5,6 +5,7 @@ const ROUTES = [
   { name: 'login', pattern: 'login', public: true },
   { name: 'register', pattern: 'register', public: true },
   { name: 'verify', pattern: 'verify', public: true, always: true },
+  { name: 'unsubscribe', pattern: 'unsubscribe', public: true, always: true },
   { name: 'computers', pattern: 'computers', public: false },
   { name: 'computer', pattern: 'computers/:deviceId', public: false },
   { name: 'plant', pattern: 'plant', public: false },
@@ -45,7 +46,7 @@ export function safeReturnPath(raw) {
   if (u.origin !== 'https://petali.invalid') return null;
   if (u.pathname !== BASE && !u.pathname.startsWith(`${BASE}/`)) return null;
   const m = matchRoute(u.pathname);
-  if (m.name === 'login' || m.name === 'register' || m.name === 'verify' || m.name === 'notfound' || m.name === 'outside') return null;
+  if (m.name === 'login' || m.name === 'register' || m.name === 'verify' || m.name === 'unsubscribe' || m.name === 'notfound' || m.name === 'outside') return null;
   return u.pathname.replace(/\/+$/, '') + u.search;
 }
 

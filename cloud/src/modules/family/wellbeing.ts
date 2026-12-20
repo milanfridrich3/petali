@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '../../db/pool';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import type { ConsentService } from '../consent/service';
+import { isAdministratorRole } from './permissions';
 import { audit, loadMember, loadMembership, loadSharing, requireMembership, type Client, type Db, type Membership } from './access';
 import { dayKeys, resolveWindow } from './dashboard-core';
 import { canManageMember, canViewMemberData, type Sharing } from './permissions';
@@ -10,11 +12,16 @@ import { LIMITS, dayCompliance, isRuleKind, validateConfig, type RuleConfig, typ
 // Digital Wellbeing, Stage 3: rules (limits, schedules, break reminders) of family members, proposals between members, delivery of a member's own active
 // rules to their computers, and the compliance report built from what the computers synchronised.
 //
-// Principles:
-//   * CONSENT: a member creates and changes their own rules directly. Another member (permission wellbeing.manage) can only PROPOSE: a new rule is
-//     'pending' and a change of an active rule is stored aside (pending_config); neither reaches a computer until the member accepts. Nobody can
-//     switch a rule on for somebody else, and nobody can read a member's usage through this module.
-//   * Rules are only DELIVERED (myRules) from the signed-in account's own rows, status 'active'. Pending proposals are never delivered.
+// Principles (Petali 1.7.0 Phase 2, parental control):
+//   * A member creates, changes, switches off and removes their OWN rules directly (origin 'self').
+//   * A PARENT (permission wellbeing.manage, never for the owner-less cases canManageMember refuses) sets rules for a CHILD-role member who is not an adult account.
+//     Such a rule (origin 'parent') is active at once: the child does not accept it, cannot decline, change, switch off or remove it. Only the parent side (any member
+//     with wellbeing.manage over that child) can change, switch it on or off, or delete it. Rules cannot be imposed on a parent / administrator or on an adult account:
+//     they can only make rules for themselves.
+//   * Parental CONSENT for the child's Petali ID account (src/modules/consent) is a different mechanism and is untouched by this.
+//   * Rules are only DELIVERED (myRules) from the signed-in account's own rows. Nobody can read a member's usage through this module.
+//   * LEGACY rows from before this change ('pending' proposals, or an active rule with a change waiting for an answer) are read as what the parent intended: active, with the
+//     waiting change applied. The row is rewritten the next time anybody touches it. No data migration is needed and none is run.
 //   * The compliance report needs the member's consent (individualReports AND screenTime) exactly like the Stage 2 reports; the member always sees their own.
 //   * Everything is decided from fresh rows inside the request; ids are looked up inside the caller's own family (a foreign id is "not found").
 type RuleRow = {
@@ -23,8 +30,9 @@ type RuleRow = {
 };
 const COLS = 'id, family_id, member_id, kind, config, status, proposed_by, pending_config, pending_by, version, created_at, updated_at';
 
-export function createWellbeingService(deps: { pool: Pool; now?: () => number }) {
+export function createWellbeingService(deps: { pool: Pool; consent: ConsentService; now?: () => number }) {
   const { pool } = deps;
+  const consentSvc = deps.consent;
   const now = deps.now ?? Date.now;
   const lock = (tx: PoolClient, key: string) => tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
 
@@ -39,13 +47,27 @@ export function createWellbeingService(deps: { pool: Pool; now?: () => number })
     });
   }
 
-  const ruleDto = (r: RuleRow, viewerUserId: string, subjectUserId: string) => ({
-    id: r.id, memberId: r.member_id, kind: r.kind, config: r.config, status: r.status, version: r.version,
-    origin: r.proposed_by === null ? 'self' : 'proposed', proposedByMe: r.proposed_by === viewerUserId,
-    pendingChange: r.pending_config ? { config: r.pending_config, byMe: r.pending_by === viewerUserId } : null,
-    awaitingMyAnswer: subjectUserId === viewerUserId && (r.status === 'pending' || r.pending_config !== null),
-    createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
-  });
+  // Legacy rows read as the parent intended: a 'pending' proposal is active, and a change waiting for an answer is the current config.
+  const eff = (r: RuleRow): RuleRow => (r.status === 'pending' || (r.pending_config !== null && r.pending_by !== null)
+    ? { ...r, status: 'active', config: r.pending_config !== null && r.pending_by !== null ? r.pending_config : r.config, pending_config: null, pending_by: null } : r);
+  const isLegacy = (r: RuleRow) => r.status === 'pending' || r.pending_config !== null;
+
+  const ruleDto = (raw: RuleRow, viewerUserId: string, subjectUserId: string) => {
+    const r = eff(raw); const byParent = r.proposed_by !== null;
+    return {
+      id: r.id, memberId: r.member_id, kind: r.kind, config: r.config, status: 'active', version: r.version,
+      origin: byParent ? 'parent' : 'self', setByMe: r.proposed_by === viewerUserId,
+      // true for the child the rule is for: it can read the rule but not change it
+      locked: byParent && subjectUserId === viewerUserId,
+      createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
+    };
+  };
+
+  // Only a child-role member who is not an adult account can be given parental rules; a parent can only make rules for themselves.
+  async function assertParentalTarget(tx: Db, target: { member_id: string; role: string; user_id: string }) {
+    if (isAdministratorRole(target.role)) throw forbidden('rule_target_is_parent', 'Parental rules can only be set for a child. A parent can only make rules for themselves.');
+    if ((await consentSvc.classifyIn(tx as PoolClient, target.user_id)).ageBand === 'adult') throw forbidden('rule_target_is_adult', 'Parental rules cannot be set for an adult account.');
+  }
 
   function parse(kind: unknown, raw: unknown): { kind: RuleKind; config: RuleConfig } {
     if (!isRuleKind(kind)) throw badRequest('invalid_rule_kind', 'kind must be limit, schedule or break.');
@@ -87,7 +109,7 @@ export function createWellbeingService(deps: { pool: Pool; now?: () => number })
     if (!self) {
       const sh = (await loadSharing(pool, [target.member_id])).get(target.member_id) as Sharing;
       const sees = canViewMemberData(viewer, { memberId: target.member_id, familyId: target.family_id, sharing: sh }, 'screenTime').allowed;
-      visible = rows.filter((r) => sees || r.proposed_by !== null || r.pending_by !== null);
+      visible = rows.filter((r) => sees || r.proposed_by !== null);
     }
     return { member: { memberId: target.member_id, petaliId: target.petali_id, displayName: target.display_name, isSelf: self }, rules: visible.map((r) => ruleDto(r, userId, target.user_id)), limits: { maxLimitRules: LIMITS.maxLimitRules, maxScheduleRules: LIMITS.maxScheduleRules } };
   }
@@ -97,9 +119,10 @@ export function createWellbeingService(deps: { pool: Pool; now?: () => number })
     const m = await loadMembership(pool, userId);
     const serverTime = new Date(now()).toISOString();
     if (!m) return { inFamily: false, revision: 'none', serverTime, rules: [] as unknown[] };
-    const rows = (await pool.query<RuleRow>(`SELECT ${COLS} FROM family_wellbeing_rules WHERE member_id = $1 AND status = 'active' ORDER BY kind, created_at, id`, [m.memberId])).rows;
-    const revision = createHash('sha256').update(rows.map((r) => `${r.id}:${r.version}`).join('|')).digest('hex').slice(0, 16);
-    return { inFamily: true, revision, serverTime, rules: rows.map((r) => ({ id: r.id, kind: r.kind, version: r.version, config: r.config })) };
+    const rows = (await pool.query<RuleRow>(`SELECT ${COLS} FROM family_wellbeing_rules WHERE member_id = $1 ORDER BY kind, created_at, id`, [m.memberId])).rows.map(eff);
+    const revision = createHash('sha256').update(rows.map((r) => `${r.id}:${r.version}:${JSON.stringify(r.config).length}:${r.proposed_by === null ? 's' : 'p'}`).join('|')).digest('hex').slice(0, 16);
+    // origin tells the computer who set the rule, so the child gets a clear notice for a parent's rule and none for their own
+    return { inFamily: true, revision, serverTime, rules: rows.map((r) => ({ id: r.id, kind: r.kind, version: r.version, origin: r.proposed_by === null ? 'self' : 'parent', config: r.config })) };
   }
 
   // ---- changing rules -----------------------------------------------------------------------------------------------------------------------
@@ -112,6 +135,7 @@ export function createWellbeingService(deps: { pool: Pool; now?: () => number })
         if (!viewer.permissions.has('wellbeing.manage')) throw forbidden('permission_denied', 'You do not have permission to do this.');
         const ok = canManageMember(viewer, { memberId: target.member_id, role: target.role, isOwner: target.is_owner });
         if (!ok.ok) throw forbidden(ok.code, ok.message);
+        await assertParentalTarget(tx, target);
       }
       await checkDevices(tx, target.user_id, config);
       const cap = kind === 'limit' ? LIMITS.maxLimitRules : kind === 'schedule' ? LIMITS.maxScheduleRules : 2;
@@ -119,81 +143,78 @@ export function createWellbeingService(deps: { pool: Pool; now?: () => number })
       if (kind === 'break' && (await countRules(tx, target.member_id, 'break')) > 0) throw conflict('break_rule_exists', 'Break reminders already exist for this member; change them instead.');
       const r = await tx.query<RuleRow>(
         `INSERT INTO family_wellbeing_rules (family_id, member_id, kind, config, status, proposed_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6) RETURNING ${COLS}`,
-        [viewer.familyId, target.member_id, kind, JSON.stringify(config), self ? 'active' : 'pending', self ? null : userId]);
+        [viewer.familyId, target.member_id, kind, JSON.stringify(config), 'active', self ? null : userId]);
       const row = r.rows[0] as RuleRow;
-      await audit(tx, viewer.familyId, self ? 'wellbeing.rule_created' : 'wellbeing.rule_proposed', userId, target.user_id, { ruleId: row.id, kind }, client, self ? 'actor' : 'family');
+      await audit(tx, viewer.familyId, self ? 'wellbeing.rule_created' : 'wellbeing.rule_set', userId, target.user_id, { ruleId: row.id, kind }, client, self ? 'actor' : 'family');
       return ruleDto(row, userId, target.user_id);
     });
   }
 
+  // Who may change a rule: the member for their OWN rules; a parent-side member (wellbeing.manage over a child) for rules a parent set. Never the child for a parent's rule.
+  async function authorise(tx: PoolClient, viewer: Membership, userId: string, rule: RuleRow, subjectUserId: string) {
+    if (subjectUserId === userId) {
+      if (rule.proposed_by !== null) throw forbidden('rule_set_by_parent', 'This rule was set by a parent. You can see it, but only a parent can change, switch off or remove it.');
+      return;
+    }
+    if (!viewer.permissions.has('wellbeing.manage')) throw forbidden('permission_denied', 'You do not have permission to do this.');
+    const target = await loadMember(tx, viewer.familyId, rule.member_id);
+    const ok = canManageMember(viewer, { memberId: target.member_id, role: target.role, isOwner: target.is_owner });
+    if (!ok.ok) throw forbidden(ok.code, ok.message);
+    if (rule.proposed_by === null) throw forbidden('rule_is_personal', 'This is the member\u2019s own rule; only the member can change it. Make a rule of your own instead.');
+    await assertParentalTarget(tx, target);
+  }
+
+  async function writeConfig(tx: PoolClient, rule: RuleRow, config: unknown): Promise<RuleRow> {
+    return (await tx.query<RuleRow>(`UPDATE family_wellbeing_rules SET config = $2::jsonb, status = 'active', pending_config = NULL, pending_by = NULL, version = version + 1 WHERE id = $1 RETURNING ${COLS}`, [rule.id, JSON.stringify(config)])).rows[0] as RuleRow;
+  }
+
   async function update(userId: string, ruleId: string, rawConfig: unknown, client: Client) {
     return withFamilyTx(userId, async (tx, viewer) => {
-      const { rule, subjectUserId } = await loadRule(tx, viewer.familyId, ruleId, true);
-      const kind = rule.kind as RuleKind;
+      const { rule: raw, subjectUserId } = await loadRule(tx, viewer.familyId, ruleId, true);
+      const rule = eff(raw); const kind = rule.kind as RuleKind;
       const parsed = parse(kind, rawConfig);
+      await authorise(tx, viewer, userId, rule, subjectUserId);
       await checkDevices(tx, subjectUserId, parsed.config);
+      const row = await writeConfig(tx, rule, parsed.config);
       const self = subjectUserId === userId;
-      let row: RuleRow;
-      if (self) {
-        if (rule.status === 'pending') throw conflict('rule_pending', 'Answer the proposal first (accept or decline it).');
-        row = (await tx.query<RuleRow>(`UPDATE family_wellbeing_rules SET config = $2::jsonb, pending_config = NULL, pending_by = NULL, version = version + 1 WHERE id = $1 RETURNING ${COLS}`, [ruleId, JSON.stringify(parsed.config)])).rows[0] as RuleRow;
-        await audit(tx, viewer.familyId, 'wellbeing.rule_updated', userId, subjectUserId, { ruleId, kind }, client, 'actor');
-      } else {
-        if (!viewer.permissions.has('wellbeing.manage')) throw forbidden('permission_denied', 'You do not have permission to do this.');
-        const target = await loadMember(tx, viewer.familyId, rule.member_id);
-        const ok = canManageMember(viewer, { memberId: target.member_id, role: target.role, isOwner: target.is_owner });
-        if (!ok.ok) throw forbidden(ok.code, ok.message);
-        if (rule.status === 'pending') {
-          if (rule.proposed_by !== userId) throw forbidden('permission_denied', 'Only the member who proposed this rule can change the proposal.');
-          row = (await tx.query<RuleRow>(`UPDATE family_wellbeing_rules SET config = $2::jsonb WHERE id = $1 RETURNING ${COLS}`, [ruleId, JSON.stringify(parsed.config)])).rows[0] as RuleRow;
-        } else {
-          row = (await tx.query<RuleRow>(`UPDATE family_wellbeing_rules SET pending_config = $2::jsonb, pending_by = $3 WHERE id = $1 RETURNING ${COLS}`, [ruleId, JSON.stringify(parsed.config), userId])).rows[0] as RuleRow;
-        }
-        await audit(tx, viewer.familyId, 'wellbeing.change_proposed', userId, subjectUserId, { ruleId, kind }, client);
-      }
+      await audit(tx, viewer.familyId, self ? 'wellbeing.rule_updated' : 'wellbeing.rule_changed', userId, subjectUserId, { ruleId, kind }, client, self ? 'actor' : 'family');
       return ruleDto(row, userId, subjectUserId);
     });
   }
 
-  // Only the member the rule is for can answer. Accepting a new proposal activates it; accepting a change replaces the active config.
+  // Switch a rule on or off without touching anything else. A parent does this for their own rules for a child; a member does it for their own rules.
+  async function setEnabled(userId: string, ruleId: string, enabled: boolean, client: Client) {
+    return withFamilyTx(userId, async (tx, viewer) => {
+      const { rule: raw, subjectUserId } = await loadRule(tx, viewer.familyId, ruleId, true);
+      const rule = eff(raw);
+      await authorise(tx, viewer, userId, rule, subjectUserId);
+      const cfg = { ...(rule.config as Record<string, unknown>), enabled };
+      const row = await writeConfig(tx, rule, cfg);
+      const self = subjectUserId === userId;
+      await audit(tx, viewer.familyId, enabled ? 'wellbeing.rule_switched_on' : 'wellbeing.rule_switched_off', userId, subjectUserId, { ruleId, kind: rule.kind }, client, self ? 'actor' : 'family');
+      return ruleDto(row, userId, subjectUserId);
+    });
+  }
+
+  // Kept so that a computer running an older Petali does not break: there is nothing to answer any more. A parent's rule is never up to the child.
   async function respond(userId: string, ruleId: string, accept: boolean, client: Client) {
+    void client;
     return withFamilyTx(userId, async (tx, viewer) => {
       const { rule, subjectUserId } = await loadRule(tx, viewer.familyId, ruleId, true);
-      if (subjectUserId !== userId) throw forbidden('permission_denied', 'Only the member a rule is for can answer a proposal.');
-      if (rule.status === 'pending') {
-        if (!accept) {
-          await tx.query('DELETE FROM family_wellbeing_rules WHERE id = $1', [ruleId]);
-          await audit(tx, viewer.familyId, 'wellbeing.proposal_declined', userId, rule.proposed_by, { ruleId, kind: rule.kind }, client);
-          return { id: ruleId, removed: true as const };
-        }
-        const row = (await tx.query<RuleRow>(`UPDATE family_wellbeing_rules SET status = 'active', version = version + 1 WHERE id = $1 RETURNING ${COLS}`, [ruleId])).rows[0] as RuleRow;
-        await audit(tx, viewer.familyId, 'wellbeing.proposal_accepted', userId, rule.proposed_by, { ruleId, kind: rule.kind }, client);
-        return ruleDto(row, userId, subjectUserId);
-      }
-      if (rule.pending_config === null) throw conflict('nothing_to_answer', 'There is no proposal to answer.');
-      const sql = accept
-        ? `UPDATE family_wellbeing_rules SET config = pending_config, pending_config = NULL, pending_by = NULL, version = version + 1 WHERE id = $1 RETURNING ${COLS}`
-        : `UPDATE family_wellbeing_rules SET pending_config = NULL, pending_by = NULL WHERE id = $1 RETURNING ${COLS}`;
-      const row = (await tx.query<RuleRow>(sql, [ruleId])).rows[0] as RuleRow;
-      await audit(tx, viewer.familyId, accept ? 'wellbeing.change_accepted' : 'wellbeing.change_declined', userId, rule.pending_by, { ruleId, kind: rule.kind }, client);
-      return ruleDto(row, userId, subjectUserId);
+      if (subjectUserId !== userId) throw forbidden('permission_denied', 'Only the member a rule is for can answer it, and parental rules need no answer.');
+      if (!accept && rule.proposed_by !== null) throw forbidden('rule_set_by_parent', 'This rule was set by a parent and cannot be declined.');
+      throw conflict('nothing_to_answer', 'Rules set by a parent apply without your answer.');
     });
   }
 
-  // The member can remove any of their rules. A manager can withdraw their own pending proposal and remove a rule that a family member set for the
-  // member (never the member's personal rules).
+  // The member removes their own rules. A parent removes the rules a parent set for a child (never the child's personal rules). The child cannot remove a parent's rule.
   async function remove(userId: string, ruleId: string, client: Client) {
     return withFamilyTx(userId, async (tx, viewer) => {
-      const { rule, subjectUserId } = await loadRule(tx, viewer.familyId, ruleId, true);
-      if (subjectUserId !== userId) {
-        if (!viewer.permissions.has('wellbeing.manage')) throw forbidden('permission_denied', 'You do not have permission to do this.');
-        const target = await loadMember(tx, viewer.familyId, rule.member_id);
-        const ok = canManageMember(viewer, { memberId: target.member_id, role: target.role, isOwner: target.is_owner });
-        if (!ok.ok) throw forbidden(ok.code, ok.message);
-        if (rule.proposed_by === null) throw forbidden('rule_is_personal', 'This is the member\u2019s own rule; only the member can remove it.');
-      }
+      const { rule: raw, subjectUserId } = await loadRule(tx, viewer.familyId, ruleId, true);
+      const rule = eff(raw);
+      await authorise(tx, viewer, userId, rule, subjectUserId);
       await tx.query('DELETE FROM family_wellbeing_rules WHERE id = $1', [ruleId]);
-      await audit(tx, viewer.familyId, 'wellbeing.rule_removed', userId, subjectUserId, { ruleId, kind: rule.kind }, client, subjectUserId === userId && rule.proposed_by === null ? 'actor' : 'family');
+      await audit(tx, viewer.familyId, 'wellbeing.rule_removed', userId, subjectUserId, { ruleId, kind: rule.kind }, client, subjectUserId === userId ? 'actor' : 'family');
       return { id: ruleId, removed: true as const };
     });
   }
@@ -264,6 +285,7 @@ export function createWellbeingService(deps: { pool: Pool; now?: () => number })
     return list(userId, memberId);
   }
 
-  return { list, myRules, create, update, respond, remove, report, configured };
+  void isLegacy;
+  return { list, myRules, create, update, setEnabled, respond, remove, report, configured };
 }
 export type WellbeingService = ReturnType<typeof createWellbeingService>;

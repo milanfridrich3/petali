@@ -5,8 +5,10 @@ import { clientInfo, limiter, requireAuth } from '../../http/middleware';
 import { parseBody, validateParam } from '../../http/validate';
 import { AppError, badRequest, forbidden, unauthorized } from '../../lib/errors';
 import { loginPasswordField, newPasswordField } from '../auth/passwords';
-import { displayNameField, emailField, registrationVerification } from '../auth/routes';
+import { displayNameField, emailField, recordRegistrationNewsletter, registrationVerification } from '../auth/routes';
+import type { NewsletterService } from '../newsletter/service';
 import type { VerificationService } from '../auth/verification';
+import type { SecurityService } from '../auth/security';
 import type { AuthResult, AuthService } from '../auth/service';
 import type { WebService } from './service';
 import { SignJWT, jwtVerify } from 'jose';
@@ -25,7 +27,7 @@ import { CHALLENGE_RE, STATE_RE, challengeFor, newOauthValue, safeEqual, type Go
 // There is deliberately NO CORS: the site reaches this API through its own same-origin proxy (see PETALI-WEB.md).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WEB_LABEL = 'Petali Web';
-const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, displayName: displayNameField.optional() });
+const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, dateOfBirth: z.string().trim().min(8, 'Required').max(10).optional(), displayName: displayNameField.optional(), newsletter: z.boolean().optional(), newsletterConsentTextVersion: z.string().min(1).max(40).optional() });
 const loginSchema = z.strictObject({ email: emailField, password: loginPasswordField });
 
 export function readCookie(header: string | undefined, name: string): string | null {
@@ -37,7 +39,7 @@ export function readCookie(header: string | undefined, name: string): string | n
   return null;
 }
 
-export function webRoutes(auth: AuthService, web: WebService, config: Config, verification: VerificationService, now: () => number = Date.now, google?: { oidc: GoogleOidc; auth: GoogleAuth }): Router {
+export function webRoutes(auth: AuthService, web: WebService, config: Config, verification: VerificationService, now: () => number = Date.now, google?: { oidc: GoogleOidc; auth: GoogleAuth }, newsletter?: NewsletterService, security?: SecurityService): Router {
   const r = Router();
   const c = config.web;
   const cookieAttrs = `Path=${c.cookiePath}; HttpOnly; SameSite=Strict${c.cookieSecure ? '; Secure' : ''}`;
@@ -60,10 +62,25 @@ export function webRoutes(auth: AuthService, web: WebService, config: Config, ve
   const HOUR = 3_600_000; const QUARTER = 900_000;
   s.use(guard);
   s.post('/register', limiter(config.rateLimit.register, HOUR), async (req, res, next) => {
-    try { const b = parseBody(registerSchema, req, { moderate: ['displayName'] }); const a = await auth.register({ ...b, deviceLabel: WEB_LABEL }, clientInfo(req)); setSession(res, a.tokens.refreshToken, a.tokens.refreshTokenExpiresAt); res.status(201).json({ ...publicResult(a), emailVerification: await registrationVerification(verification, a.user.petaliId) }); } catch (e) { next(e); }
+    try { const { newsletter: wants, newsletterConsentTextVersion: ver, ...b } = parseBody(registerSchema, req, { moderate: ['displayName'] }); const a = await auth.register({ ...b, deviceLabel: WEB_LABEL }, clientInfo(req)); if (security) await security.recordRegistrationDevice(a.user.petaliId, clientInfo(req), WEB_LABEL); setSession(res, a.tokens.refreshToken, a.tokens.refreshTokenExpiresAt); const nl = await recordRegistrationNewsletter(newsletter, verification, a.user.petaliId, wants, ver); res.status(201).json({ ...publicResult(a), emailVerification: await registrationVerification(verification, a.user.petaliId), newsletter: nl }); } catch (e) { next(e); }
   });
   s.post('/login', limiter(config.rateLimit.login, QUARTER), async (req, res, next) => {
-    try { const b = parseBody(loginSchema, req); const a = await auth.login({ ...b, deviceLabel: WEB_LABEL }, clientInfo(req)); setSession(res, a.tokens.refreshToken, a.tokens.refreshTokenExpiresAt); res.json(publicResult(a)); } catch (e) { next(e); }
+    try {
+      const b = parseBody(loginSchema, req);
+      const a = security ? await security.login({ ...b, deviceLabel: WEB_LABEL }, clientInfo(req)) : await auth.login({ ...b, deviceLabel: WEB_LABEL }, clientInfo(req));
+      if ('twoFactorRequired' in a) { res.json(a); return; }          // password right, a code is still needed: NO session and NO cookie yet
+      setSession(res, a.tokens.refreshToken, a.tokens.refreshTokenExpiresAt); res.json(publicResult(a));
+    } catch (e) { next(e); }
+  });
+  s.post('/login/verify-code', limiter(config.rateLimit.login, QUARTER), async (req, res, next) => {
+    try {
+      if (!security) throw new AppError(404, 'route_not_found', 'No such endpoint.');
+      const b = parseBody(z.strictObject({ challengeId: z.string().min(30).max(40), code: z.string().trim().min(6).max(12) }), req);
+      const a = await security.verifyLogin(b, clientInfo(req)); setSession(res, a.tokens.refreshToken, a.tokens.refreshTokenExpiresAt); res.json(publicResult(a));
+    } catch (e) { next(e); }
+  });
+  s.post('/login/resend-code', limiter(config.rateLimit.sensitive, QUARTER), async (req, res, next) => {
+    try { if (!security) throw new AppError(404, 'route_not_found', 'No such endpoint.'); res.json(await security.resendLogin(parseBody(z.strictObject({ challengeId: z.string().min(30).max(40) }), req).challengeId)); } catch (e) { next(e); }
   });
   // Restores the session on every visit and renews the access token. The cookie rotates on every call (the existing rotation + reuse detection).
   // A failure that means "this session is over" (401) clears the cookie; a server error leaves it alone so a cold start never signs anyone out.

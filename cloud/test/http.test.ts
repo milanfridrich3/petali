@@ -11,9 +11,10 @@ describe('HTTP behaviour, error handling and headers', () => {
   it('health and readiness', async () => {
     assert.deepEqual((await env.call('GET', '/healthz')).json, { status: 'ok' });
     const h = await env.call('GET', '/v1/health');
-    assert.equal(h.json.status, 'ok'); assert.equal(h.json.apiVersion, '1'); assert.equal(h.headers.get('x-petali-api-version'), '1');
+    assert.deepEqual(h.json, { status: 'ok' }); assert.equal(h.headers.get('x-petali-api-version'), '1');
     const r = await env.call('GET', '/v1/ready');
-    assert.equal(r.json.status, 'ready'); assert.equal(r.json.schemaVersion, 6);
+    assert.deepEqual(r.json, { status: 'ready' });   // O4: no schema version for unauthenticated callers
+    assert.ok(!/schema|version|postgres/i.test(r.text), r.text);
   });
   it('API responses are versioned under /v1 and are never cached', async () => {
     assert.equal((await env.call('GET', '/account')).status, 404, 'unversioned paths do not exist');

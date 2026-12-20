@@ -1,4 +1,5 @@
 // Phase 6 regression tests: Petali ID theme (Automatic / Day / Night). Automated, in jsdom; real-browser checks are in the Chromium run (see the report).
+import './helpers/inline-assets.js';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -99,9 +100,9 @@ describe('theme-boot.js (runs before first paint)', () => {
 });
 
 describe('the theme is wired everywhere', () => {
-  it('index.html loads the boot script before the stylesheet and before the Google Fonts request, and app.js starts the theme', () => {
+  it('index.html loads the boot script before the stylesheet and before the local fonts stylesheet, and app.js starts the theme', () => {
     const html = readFileSync(new URL('../../id/index.html', import.meta.url), 'utf8');
-    assert.ok(html.indexOf('theme-boot.js') < html.indexOf('fonts.googleapis.com/css2') && html.indexOf('theme-boot.js') < html.indexOf('css/app.css'));
+    assert.ok(html.indexOf('theme-boot.js') < html.indexOf('/fonts/fonts.css') && html.indexOf('theme-boot.js') < html.indexOf('css/app.css'));
     const app = readFileSync(new URL('../../id/js/app.js', import.meta.url), 'utf8'); assert.match(app, /theme\.start\(\)/); assert.match(app, /\/v1\/web\/appearance/);
   });
   it('every component colour comes from variables that html.night redefines (no hard-coded light surfaces in views)', () => {

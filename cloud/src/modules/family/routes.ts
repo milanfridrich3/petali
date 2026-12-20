@@ -6,6 +6,7 @@ import { parseBody, validateParam } from '../../http/validate';
 import { badRequest } from '../../lib/errors';
 import type { AuthService } from '../auth/service';
 import type { VerificationService } from '../auth/verification';
+import type { ConsentService } from '../consent/service';
 import type { DashboardService } from './dashboard';
 import type { FamilyDeviceService } from './devices';
 import type { InvitationService } from './invitations';
@@ -27,16 +28,18 @@ const inviteSchema = z.strictObject({ petaliId: z.string().min(10).max(20).optio
 const codeSchema = z.strictObject({ code: z.string().min(10).max(80) });
 const ruleBody = z.strictObject({ kind: z.string().max(16), config: z.record(z.string(), z.unknown()) });
 const ruleUpdate = z.strictObject({ config: z.record(z.string(), z.unknown()) });
+const enabledSchema = z.strictObject({ enabled: z.boolean() });
 const answerSchema = z.strictObject({ accept: z.boolean() });
 const transferSchema = z.strictObject({ toMemberId: UUID });
 
 // Petali Family API (/v1/family). Everything needs a signed-in account; the account is the one of the verified access token. Ids in URLs and bodies are
 // only ever looked up INSIDE the caller's own family by the services (a foreign id answers exactly like an unknown one).
-export function familyRoutes(auth: AuthService, family: FamilyService, invitations: InvitationService, devices: FamilyDeviceService, config: Config, verification: VerificationService, dashboard: DashboardService, wellbeing: WellbeingService): Router {
+export function familyRoutes(auth: AuthService, family: FamilyService, invitations: InvitationService, devices: FamilyDeviceService, config: Config, verification: VerificationService, dashboard: DashboardService, wellbeing: WellbeingService, consent: ConsentService): Router {
   const r = Router();
   r.use(limiter(config.rateLimit.family, 900_000));
   r.use(requireAuth(auth));
   r.use(verification.gate);
+  r.use(consent.gate);
   const invite = limiter(config.rateLimit.familyInvite, 900_000);
   const uid = (req: Request) => (req.auth as { userId: string }).userId;
   const idParam = (name: string) => validateParam(name, UUID_RE);
@@ -71,7 +74,7 @@ export function familyRoutes(auth: AuthService, family: FamilyService, invitatio
   r.get('/members/:memberId/history', idParam('memberId'), wrap((req) => dashboard.history(uid(req), req.params['memberId'] as string, req.query)));
   r.get('/members/:memberId/reports/:kind', idParam('memberId'), validateParam('kind', /^(daily|weekly|monthly)$/), wrap((req) => dashboard.report(uid(req), req.params['memberId'] as string, req.params['kind'] as string, req.query)));
 
-  // Digital Wellbeing (Stage 3): rules are the member's own; others can only propose (the member answers); computers fetch only the caller's ACTIVE rules
+  // Digital Wellbeing (Stage 3): a member's own rules; a parent's rules for a child apply at once (no answer from the child); computers fetch only the caller's active rules
   r.get('/wellbeing/my-rules', wrap((req) => wellbeing.myRules(uid(req))));
   r.get('/wellbeing/rules', wrap((req) => wellbeing.list(uid(req))));
   r.post('/wellbeing/rules', wrap((req) => wellbeing.create(uid(req), null, parseBody(ruleBody, req), clientInfo(req)), 201));
@@ -80,6 +83,7 @@ export function familyRoutes(auth: AuthService, family: FamilyService, invitatio
   r.get('/members/:memberId/wellbeing/report', idParam('memberId'), wrap((req) => wellbeing.report(uid(req), req.params['memberId'] as string, req.query)));
   r.put('/wellbeing/rules/:ruleId', idParam('ruleId'), wrap((req) => wellbeing.update(uid(req), req.params['ruleId'] as string, parseBody(ruleUpdate, req).config, clientInfo(req))));
   r.post('/wellbeing/rules/:ruleId/answer', idParam('ruleId'), wrap((req) => wellbeing.respond(uid(req), req.params['ruleId'] as string, parseBody(answerSchema, req).accept, clientInfo(req))));
+  r.post('/wellbeing/rules/:ruleId/enabled', idParam('ruleId'), wrap((req) => wellbeing.setEnabled(uid(req), req.params['ruleId'] as string, parseBody(enabledSchema, req).enabled, clientInfo(req))));
   r.delete('/wellbeing/rules/:ruleId', idParam('ruleId'), wrap((req) => wellbeing.remove(uid(req), req.params['ruleId'] as string, clientInfo(req))));
 
   // my own sharing choices and my own devices

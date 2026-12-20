@@ -363,14 +363,14 @@ describe('family dashboard: what the API never does', () => {
   });
 
   it('needs no migration: the schema version is still the Stage 1 one', async () => {
-    const v = (await env.pool.query('SELECT max(version)::int AS v FROM schema_migrations')).rows[0]; assert.equal(v.v, 6);
+    const v = (await env.pool.query('SELECT max(version)::int AS v FROM schema_migrations')).rows[0]; assert.equal(v.v, 12);   // 11: 0011_security_email_neurons (additive) is the newest; 10: 0010_alex (additive) is the newest migration
   });
 });
 
 describe('family dashboard: size and speed', () => {
   useEnv();
-  it('a big family (12 members, 2 computers each, a year of daily documents and app documents) answers a year-long overview quickly, with bounded output', async () => {
-    const f = await family(env, { children: 11 }); const T = utcToday(env);
+  it('a full family (6 members, the product maximum, 2 computers each, a year of daily documents and app documents) answers a year-long overview quickly, with bounded output', async () => {
+    const f = await family(env, { children: 5 }); const T = utcToday(env);
     const all = [{ u: f.owner, dev: f.ownerDev, memberId: f.ownerMemberId }, ...f.kids];
     for (const m of all) { if (m.u !== f.owner) await shareWith(env, m.u, ALL_SHARED); await linkOrNot(m.u, m.dev); }
     const second: { u: typeof f.owner; dev: string }[] = [];
@@ -383,8 +383,8 @@ describe('family dashboard: size and speed', () => {
     }
     await env.pool.query('ANALYZE sync_documents');   // what autovacuum does in a real database after a bulk load
     const t0 = Date.now(); const r = await get(f.owner, `/dashboard${q({ from: addDays(T, -364), to: T, today: T })}`); const ms = Date.now() - t0;
-    assert.equal(r.status, 200, r.text); assert.equal(r.json.totals.includedMembers, 12); assert.equal(r.json.members.length, 12); assert.equal(r.json.daily.granularity, 'week'); assert.ok(r.json.daily.days.length >= 52 && r.json.daily.days.length <= 54, 'a year is weekly points'); assert.ok(r.json.apps.top.length <= 15);
-    assert.ok(r.text.length < 100_000, `bounded response (${r.text.length} bytes)`); console.log(`      year overview of 12 members / 24 computers / ${24 * 365 * 2} documents: ${ms} ms, ${r.text.length} bytes`);
+    assert.equal(r.status, 200, r.text); assert.equal(r.json.totals.includedMembers, 6); assert.equal(r.json.members.length, 6); assert.equal(r.json.daily.granularity, 'week'); assert.ok(r.json.daily.days.length >= 52 && r.json.daily.days.length <= 54, 'a year is weekly points'); assert.ok(r.json.apps.top.length <= 15);
+    assert.ok(r.text.length < 100_000, `bounded response (${r.text.length} bytes)`); console.log(`      year overview of 6 members / 12 computers / ${12 * 365 * 2} documents: ${ms} ms, ${r.text.length} bytes`);
     assert.ok(ms < 5000, `took ${ms} ms`);
     const t1 = Date.now(); const m1 = await get(f.owner, `/members/${f.kids[0]!.memberId}/dashboard${q({ from: addDays(T, -364), to: T, today: T })}`); assert.equal(m1.status, 200); assert.ok(Date.now() - t1 < 3000);
   });

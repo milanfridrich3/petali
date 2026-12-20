@@ -6,7 +6,7 @@ import { createData } from './data.js';
 import { createTheme } from './theme.js';
 import { BASE, matchRoute, loginUrl, nextFromSearch } from './router.js';
 import { h, clear, icon, brandMark } from './ui.js';
-import { authView, verifyView, verificationNotice, resendButton, EMAIL_CONFIRMATION_AVAILABLE } from './views-auth.js';
+import { authView, verifyView, unsubscribeView, verificationNotice, resendButton, EMAIL_CONFIRMATION_AVAILABLE } from './views-auth.js';
 import { dashboardView, computersView, computerView, plantView } from './views-main.js';
 import { usageView, healthView, reportsView, settingsView, moreView, notFoundView } from './views-more.js';
 
@@ -89,6 +89,7 @@ async function route() {
     case 'login': view = authView(ctx, { mode: 'login', next: nextFromSearch(url.search), search: url.searchParams }); break;
     case 'register': view = authView(ctx, { mode: 'register', next: nextFromSearch(url.search), search: url.searchParams }); break;
     case 'verify': view = verifyView(ctx, params); break;
+    case 'unsubscribe': view = unsubscribeView(ctx, params); break;
     case 'dashboard': view = dashboardView(ctx, params); break;
     case 'computers': view = computersView(ctx, params); break;
     case 'computer': view = computerView(ctx, params); break;

@@ -1,4 +1,5 @@
 // Support Petali payment core: amounts in integer cents, EPC/SEPA payload, QR round-trip (decoded with an independent decoder), privacy, configuration gate.
+import './helpers/inline-assets.js';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -118,7 +118,7 @@ export function settingsView(ctx) {
   const flash = h('p', { class: 'banner', hidden: true, role: 'status' });
   const say = (t, bad) => { flash.textContent = t; flash.hidden = false; flash.className = `banner ${bad ? 'banner-warn' : ''}`; };
   const online = () => ctx.onlineNow() && ctx.session.state().status === 'authenticated';
-  const stops = []; const extra = { settings: null, events: null };
+  const stops = []; const extra = { settings: null, events: null, newsletter: null };
   const draw = (account, sessions) => {
     clear(body).append(flash);
     const u = account ? account.user : ctx.session.state().user;
@@ -128,7 +128,8 @@ export function settingsView(ctx) {
     const sched = ctx.theme.getSchedule(); const fmt = (t) => t;
     const modeNote = { auto: `Night from ${fmt(sched.from)} to ${fmt(sched.to)} on this device's clock${ctx.theme.hasCustomSchedule() ? ', the schedule you set in the Petali desktop app' : ' (change it in the Petali desktop app, under Settings)'}.`, day: 'Always light on this device.', night: 'Always dark on this device.' }[ctx.theme.getMode()];
     body.append(card({ icon: 'plant', text: 'Appearance' }, h('p', { class: 'muted small', id: 'theme-note', text: modeNote }), h('div', { class: 'seg', role: 'group', 'aria-label': 'Theme' }, [['auto', 'Automatic'], ['day', 'Day'], ['night', 'Night']].map(([v, l]) => h('button', { type: 'button', class: 'seg-b', 'aria-pressed': String(ctx.theme.getMode() === v), onclick: () => { ctx.theme.setMode(v); draw(account, sessions); } }, l))), h('p', { class: 'muted small', text: 'The choice is saved on this device and used every time you sign in here.' })));
-    if (online() && account) body.append(languageCard(ctx, say), alertsCard(ctx, extra, say));
+    if (online() && account) body.append(languageCard(ctx, say), alertsCard(ctx, extra, say), newsletterCard(ctx, extra, say));
+    if (online() && account) { const hasPw0 = !(u && u.hasPassword === false); if (u && (u.consentRequired || u.ageBand === 'adult')) body.append(consentCard(ctx, u, say, () => load())); if (hasPw0) body.append(twoFactorCard(ctx, u, say, () => load())); }
     if (online()) body.append(sessionsCard(ctx, sessions, () => load(), say));
     if (online() && account) {
       const hasPw = !(u && u.hasPassword === false);
@@ -144,6 +145,7 @@ export function settingsView(ctx) {
     if (!online()) return;
     try {
       account = await ctx.api.get('/v1/account'); const s = await ctx.api.get('/v1/account/sessions'); sessions = s.sessions; draw(account, sessions);
+      try { extra.newsletter = await ctx.api.get('/v1/newsletter'); } catch { /* the newsletter card stays out until the next visit */ }
       try { extra.settings = (await ctx.api.get('/v1/account/settings')).settings; extra.events = (await ctx.api.get('/v1/account/security-events?limit=20')).events; draw(account, sessions); } catch { /* these two cards just stay out until the next visit */ }
     } catch (e) { say(problemText(e), true); }
   }
@@ -176,7 +178,20 @@ function alertsCard(ctx, extra, say) {
   if (!extra.settings) return h('span');
   const box = h('input', { type: 'checkbox', id: 'sec-alerts', checked: extra.settings.securityAlerts !== false });
   box.onchange = async () => { try { await ctx.api.patch('/v1/account/settings', { securityAlerts: box.checked }); extra.settings.securityAlerts = box.checked; say('Saved.'); } catch (e) { box.checked = !box.checked; say(e instanceof ApiError ? e.message : 'Could not save.', true); } };
-  return card({ icon: 'sensors', text: 'Security alerts' }, h('label', { class: 'check', for: 'sec-alerts' }, box, ' Tell me about important security events on this account'), h('p', { class: 'muted small', text: 'Stored in your Petali account, the same setting as in the desktop app.' }));
+  return card({ icon: 'sensors', text: 'Security alerts' }, h('label', { class: 'check', for: 'sec-alerts' }, box, ' Email me when someone signs in from a new browser or device'), h('p', { class: 'muted small', text: 'Stored in your Petali account, the same setting as in the desktop app.' }));
+}
+export function newsletterCard(ctx, extra, say) {
+  const nl = extra.newsletter; if (!nl) return h('span');
+  const box = h('input', { type: 'checkbox', id: 'newsletter-sub', checked: nl.subscribed === true });
+  box.onchange = async () => {
+    const want = box.checked; box.disabled = true;
+    try { const r = await ctx.api.put('/v1/newsletter', { subscribed: want, consentTextVersion: nl.currentConsentTextVersion }); extra.newsletter = { ...nl, subscribed: r.subscribed, subscribedAt: r.subscribedAt, unsubscribedAt: r.unsubscribedAt }; say(r.subscribed ? 'You are subscribed to the Petali Newsletter.' : 'You are unsubscribed. No more newsletters will be sent.'); }
+    catch (e) { box.checked = !want; say(e instanceof ApiError ? e.message : 'Could not save.', true); }
+    box.disabled = false;
+  };
+  return card({ icon: 'sensors', text: 'Petali Newsletter' }, h('label', { class: 'check', for: 'newsletter-sub' }, box, ' Send me tips and news about Petali, about once a month at most'),
+    h('p', { class: 'muted small', text: 'Optional. You can change this at any time; every newsletter also has an unsubscribe link. We record when you subscribe or unsubscribe so your choice can always be respected and shown.' }),
+    nl.subscribed && nl.subscribedAt ? h('p', { class: 'muted small', text: `Subscribed ${dateTime(nl.subscribedAt)}.` }) : null);
 }
 function noPasswordCard() {
   return card({ icon: 'sensors', text: 'Password' }, h('p', { class: 'muted', text: 'This account was created with Google and has no Petali password, so you sign in with Continue with Google. Changing the email address or password is not available for it.' }));
@@ -194,11 +209,32 @@ function activityCard(events) {
 }
 function deletionCard(ctx, u, hasPw, say, reload) {
   const pending = u && u.deletionRequestedAt;
-  if (pending) return card({ icon: 'storage', text: 'Delete account' }, h('p', { class: 'banner banner-warn', text: `Deletion requested ${dateTime(u.deletionRequestedAt)}. Nothing has been erased yet.` }), h('button', { class: 'btn', type: 'button', onclick: async () => { try { const r = await ctx.api.del('/v1/account/deletion-request'); ctx.session.updateUser(r.user); say('Deletion request cancelled.'); reload(); } catch (e) { say(e instanceof ApiError ? e.message : 'Could not cancel.', true); } } }, 'Cancel the request'));
-  if (!hasPw) return card({ icon: 'storage', text: 'Delete account' }, h('p', { class: 'muted', text: 'Deleting a Google-created account needs a Petali password, which this account does not have yet. This is not available for it yet.' }));
-  const pw = h('input', { id: 'del-pw', type: 'password', autocomplete: 'current-password', maxlength: 128 });
-  return card({ icon: 'storage', text: 'Delete account' }, h('p', { class: 'muted small', text: 'This records a deletion request, which you can cancel. Nothing is erased until the request is processed.' }), h('div', { class: 'field' }, h('label', { for: 'del-pw', text: 'Confirm with your password' }), pw),
-    h('button', { class: 'btn btn-danger-o', type: 'button', onclick: async () => { if (!pw.value) { say('Enter your password to confirm.', true); return; } try { const r = await ctx.api.post('/v1/account/deletion-request', { password: pw.value }); pw.value = ''; ctx.session.updateUser(r.user); say('Deletion requested. You can cancel it here at any time.'); reload(); } catch (e) { pw.value = ''; say(e instanceof ApiError ? e.message : 'Could not request deletion.', true); } } }, 'Request deletion'));
+  const legacy = pending ? [h('p', { class: 'banner banner-warn', text: `A deletion request was recorded ${dateTime(u.deletionRequestedAt)}. Nothing has been erased yet: confirm below to delete the account now, or cancel the request.` }),
+    h('button', { class: 'btn', type: 'button', onclick: async () => { try { const r = await ctx.api.del('/v1/account/deletion-request'); ctx.session.updateUser(r.user); say('Deletion request cancelled.'); reload(); } catch (e) { say(e instanceof ApiError ? e.message : 'Could not cancel.', true); } } }, 'Cancel the request')] : [];
+  const id = h('input', { id: 'del-id', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 32, placeholder: (u && u.petaliId) || '' });
+  const pw = hasPw ? h('input', { id: 'del-pw', type: 'password', autocomplete: 'current-password', maxlength: 128 }) : null;
+  const sure = h('input', { id: 'del-sure', type: 'checkbox' });
+  const go = h('button', { class: 'btn btn-danger-o', type: 'button' }, 'Delete account permanently');
+  go.onclick = async () => {
+    if (!id.value.trim()) { say('Type your Petali ID to confirm.', true); return; }
+    if (pw && !pw.value) { say('Enter your password to confirm.', true); return; }
+    if (!sure.checked) { say('Tick the box to confirm that you understand this cannot be undone.', true); return; }
+    go.disabled = true;
+    try {
+      await ctx.api.post('/v1/account/delete', { confirmPetaliId: id.value.trim(), ...(pw ? { password: pw.value } : {}) });
+      await ctx.session.accountDeleted();
+    } catch (e) {
+      go.disabled = false; if (pw) pw.value = '';
+      if (e instanceof ApiError && e.transient) say('We could not confirm whether the account was deleted (no connection or the server is busy). Check your connection and try again. If you are signed out, the account may already be gone.', true);
+      else say(e instanceof ApiError ? e.message : 'Could not delete the account.', true);
+    }
+  };
+  return card({ icon: 'storage', text: 'Delete account' }, ...legacy,
+    h('p', { class: 'muted small', text: 'Deleting your account is permanent and cannot be undone. Your Petali ID, registered computers and everything stored in Petali Cloud (synchronised history, settings, sign-ins) are erased. Data stored on your computers stays there.' }),
+    hasPw ? null : h('p', { class: 'muted small', text: 'This account signs in with Google. Deleting it needs a fresh sign-in: if you did not sign in during the last 10 minutes, sign out, sign in with Google again and delete the account right after.' }),
+    h('div', { class: 'field' }, h('label', { for: 'del-id', text: 'Type your Petali ID to confirm' }), id),
+    pw ? h('div', { class: 'field' }, h('label', { for: 'del-pw', text: 'Confirm with your password' }), pw) : null,
+    h('label', { class: 'check', for: 'del-sure' }, sure, ' I understand that this cannot be undone'), go);
 }
 function installCardLite(ctx) {
   const i = ctx.installInfo;
@@ -212,10 +248,69 @@ export function moreView(ctx) {
   const el = h('div', { class: 'view' }, h('h1', { text: 'More' }), card(null, h('div', { class: 'who-card' }, h('strong', { text: u.displayName || u.email || 'Your account' }), h('div', { class: 'muted small', text: u.email || '' }))),
     h('ul', { class: 'list rows card' }, link(`${BASE}/health`, 'Device Health', 'Problems and recommendations'), link(`${BASE}/reports`, 'Reports', 'Daily, weekly and monthly'), link(`${BASE}/settings`, 'Settings', 'Account, sessions, appearance'), link('/', 'Petali website', 'Downloads and release notes')),
     h('button', { class: 'btn btn-danger-o', type: 'button', onclick: () => ctx.session.logout() }, 'Sign out'));
+  el.append(h('p', { class: 'muted small legal-links' }, h('a', { href: '/privacy', target: '_blank', rel: 'noopener', text: 'Privacy Policy' }), ' · ', h('a', { href: '/terms', target: '_blank', rel: 'noopener', text: 'Terms of Service' })));
   el.append(h('p', { class: 'muted small ver', text: `Petali ID ${APP_VERSION}` }));
   return { el, title: 'More', stop() {} };
 }
 
 export function notFoundView() {
   return { el: h('div', { class: 'view' }, empty('Page not found', 'This page does not exist in Petali ID.', h('a', { class: 'btn btn-primary', href: `${BASE}/`, text: 'Go to the dashboard' }))), title: 'Not found', stop() {} };
+}
+
+// ---- email two-factor authentication (optional; independent of the new-sign-in alerts above) ---------------------------------------------------------------------
+function twoFactorCard(ctx, u, say, reload) {
+  const holder = h('div'); const c = card({ icon: 'sensors', text: 'Two-factor authentication by email' }, holder);
+  const pwField = (id, label) => { const i = h('input', { id, type: 'password', autocomplete: 'current-password', maxlength: 128 }); return [i, h('div', { class: 'field' }, h('label', { for: id, text: label }), i)]; };
+  const problem = (e) => (e instanceof ApiError && ({ email_not_verified: 'Confirm your email address first: the codes are sent to it.', email_delivery_failed: 'The email could not be sent. Try again in a moment.', email_not_configured: 'This server cannot send email right now.', code_invalid: 'That code is not right.', code_expired: 'The code has expired. Start again.', code_locked: 'Too many wrong codes. Start again.', too_many_codes: 'Too many codes. Wait a few minutes.', invalid_credentials: 'That password is not right.', forbidden: 'That password is not right.' }[e.code] || e.message)) || 'Something went wrong. Try again.';
+  const showCodes = (codes) => { clear(holder).append(h('h3', { text: 'Recovery codes' }), h('p', { class: 'muted small', text: 'Keep them somewhere safe. Each works once if you cannot reach your email. They will not be shown again.' }), h('pre', { class: 'codes', tabindex: 0, text: codes.join('\n') }), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => reload() }, 'I saved them')); };
+  async function draw() {
+    let st; try { st = await ctx.api.get('/v1/account/two-factor'); } catch { clear(holder).append(h('p', { class: 'muted small', text: 'Not available right now.' })); return; }
+    clear(holder);
+    if (!st.enabled) {
+      holder.append(h('p', { class: 'muted small', text: 'At sign-in we will also ask for a code from your email. Optional, and separate from the new sign-in alerts.' }));
+      if (!st.emailVerified) { holder.append(h('p', { class: 'muted small', text: 'Confirm your email address first: the codes are sent to it.' })); return; }
+      const [pw, pwF] = pwField('tf-pw', 'Password (we will email you a verification code)');
+      holder.append(pwF, h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try {
+          const ch = await ctx.api.post('/v1/account/two-factor/start', { password: pw.value }); clear(holder);
+          const code = h('input', { id: 'tf-new', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6 });
+          holder.append(h('p', { class: 'muted small', text: 'We sent a code to your email. It works for 10 minutes.' }), h('div', { class: 'field' }, h('label', { for: 'tf-new', text: 'Code from the email' }), code),
+            h('button', { class: 'btn btn-primary', type: 'button', onclick: async () => { try { const r = await ctx.api.post('/v1/account/two-factor/enable', { challengeId: ch.challengeId, code: code.value.trim() }); showCodes(r.recoveryCodes || []); } catch (e) { say(problem(e), true); } } }, 'Confirm and turn on'));
+        } catch (e) { say(problem(e), true); }
+      } }, 'Send code'));
+      return;
+    }
+    const [pw1, pw1F] = pwField('tf-off', 'Password to turn it off'); const [pw2, pw2F] = pwField('tf-regen', 'Password for new recovery codes');
+    holder.append(h('p', { class: 'muted small', text: `On. At every sign-in you enter a code we email you. Recovery codes left: ${st.recoveryCodesRemaining}.` }),
+      h('details', {}, h('summary', { text: 'Create new recovery codes' }), pw2F, h('button', { class: 'btn', type: 'button', onclick: async () => { try { showCodes((await ctx.api.post('/v1/account/two-factor/recovery-codes', { password: pw2.value })).recoveryCodes); } catch (e) { say(problem(e), true); } } }, 'Create new codes')),
+      h('details', {}, h('summary', { text: 'Turn off' }), pw1F, h('button', { class: 'btn btn-danger-o', type: 'button', onclick: async () => { try { await ctx.api.post('/v1/account/two-factor/disable', { password: pw1.value }); say('Email verification is off.'); reload(); } catch (e) { say(problem(e), true); } } }, 'Turn off')));
+  }
+  draw();
+  return c;
+}
+
+// ---- age and parental approval (children need a parent's approval before cloud features unlock; adults approve) -------------------------------------------------
+function consentCard(ctx, u, say, reload) {
+  const holder = h('div'); const c = card({ icon: 'computerStatus', text: u.consentRequired ? 'Parental approval' : 'Approve a child account' }, holder);
+  const problem = (e) => (e instanceof ApiError && ({ consent_request_not_found: 'That code was not found or has expired.', consent_not_allowed: 'This account cannot approve children.', email_not_verified: 'Confirm your email address first.' }[e.code] || e.message)) || 'Something went wrong. Try again.';
+  async function draw(code) {
+    clear(holder);
+    if (u.consentRequired) {
+      let st = null; try { st = await ctx.api.get('/v1/consent/status'); } catch { /* shown as unknown */ }
+      const approved = st && st.status === 'approved';
+      holder.append(h('p', { class: 'muted small', text: approved ? 'A parent or guardian has approved this account.' : 'This is a child account. Cloud features unlock after a parent or guardian approves it with their own Petali ID.' }));
+      if (code) holder.append(h('p', { class: 'muted small', text: 'Give this code to your parent or guardian:' }), h('p', {}, h('code', { id: 'consent-code', text: code })));
+      if (!approved) holder.append(h('button', { class: 'btn', type: 'button', onclick: async () => { try { const r = await ctx.api.post('/v1/consent/request', {}); draw(r.code); } catch (e) { say(problem(e), true); } } }, code ? 'Get a new code' : 'Get an approval code'));
+      return;
+    }
+    const code2 = h('input', { id: 'consent-in', type: 'text', autocapitalize: 'characters', spellcheck: 'false', maxlength: 24, placeholder: 'Code from the child' });
+    const act = (op, done) => async () => { try { await ctx.api.post(`/v1/consent/${op}`, { code: code2.value.trim().toUpperCase() }); say(done); code2.value = ''; draw(); } catch (e) { say(problem(e), true); } };
+    let kids = []; try { kids = (await ctx.api.get('/v1/consent/children')).children || []; } catch { /* list stays empty */ }
+    holder.append(h('p', { class: 'muted small', text: 'If a child gives you an approval code from their Petali account, enter it here to approve or reject it.' }), h('div', { class: 'field' }, h('label', { for: 'consent-in', text: 'Approval code' }), code2),
+      h('div', { class: 'inline' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: act('approve', 'Approved.') }, 'Approve'), h('button', { class: 'btn', type: 'button', onclick: act('reject', 'Rejected.') }, 'Reject')));
+    if (kids.length) holder.append(h('ul', { class: 'list rows' }, kids.map((k) => h('li', { class: 'row' }, h('div', {}, h('strong', { text: k.displayName || k.petaliId }), h('div', { class: 'muted small', text: `${k.petaliId} - ${k.status}` })),
+      k.status === 'approved' ? h('button', { class: 'btn btn-small', type: 'button', onclick: async () => { try { await ctx.api.post('/v1/consent/withdraw', { childPetaliId: k.petaliId }); say('Approval withdrawn.'); draw(); } catch (e) { say(problem(e), true); } } }, 'Withdraw') : null))));
+  }
+  draw();
+  return c;
 }

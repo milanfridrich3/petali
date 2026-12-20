@@ -3,9 +3,11 @@ import { z } from 'zod';
 import type { Config } from '../../config/env';
 import { clientInfo, limiter, requireAuth } from '../../http/middleware';
 import { parseBody } from '../../http/validate';
-import { badRequest } from '../../lib/errors';
+import { AppError, badRequest } from '../../lib/errors';
 import { loginPasswordField, newPasswordField } from './passwords';
 import type { AuthService } from './service';
+import type { NewsletterService } from '../newsletter/service';
+import type { SecurityService } from './security';
 import type { VerificationService } from './verification';
 import { CHALLENGE_RE, DESKTOP_REDIRECT_RE, STATE_RE, VERIFIER_RE, type GoogleAuth, type GoogleOidc } from './google';
 
@@ -15,7 +17,8 @@ const noControlChars = (s: string) => !/[\u0000-\u001f\u007f]/.test(s);
 const deviceLabel = z.string().trim().min(1).max(80).refine(noControlChars, 'Invalid characters.');
 export const displayNameField = z.string().trim().min(1, 'Required').max(50).refine(noControlChars, 'Invalid characters.');
 
-const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, displayName: displayNameField.optional(), deviceLabel: deviceLabel.optional() });
+export const dateOfBirthField = z.string().trim().min(8, 'Required').max(10);
+const registerSchema = z.strictObject({ email: emailField, password: newPasswordField, dateOfBirth: dateOfBirthField.optional(), displayName: displayNameField.optional(), deviceLabel: deviceLabel.optional(), newsletter: z.boolean().optional(), newsletterConsentTextVersion: z.string().min(1).max(40).optional() });
 const loginSchema = z.strictObject({ email: emailField, password: loginPasswordField, deviceLabel: deviceLabel.optional() });
 const refreshSchema = z.strictObject({ refreshToken: z.string().min(10).max(200), nextRefreshToken: z.string().min(10).max(200).optional() });
 const logoutSchema = z.strictObject({ refreshToken: z.string().min(1).max(200).optional() });
@@ -30,20 +33,31 @@ export async function registrationVerification(verification: VerificationService
   return { sent: s.sent, required: verification.enforced(u.created_at), ...(s.reason ? { reason: s.reason } : {}) };
 }
 
+// Records the newsletter choice made at registration, ONLY when the person ticked the (unticked-by-default) box. A failure here never fails the registration.
+export async function recordRegistrationNewsletter(newsletter: NewsletterService | undefined, verification: VerificationService, petaliId: string, wants: boolean | undefined, version: string | undefined): Promise<{ subscribed: boolean }> {
+  if (wants !== true || !newsletter) return { subscribed: false };
+  try { const u = await verification.userRowByPetaliId(petaliId); if (u) return { subscribed: (await newsletter.set(u.id, true, 'registration', version)).subscribed }; } catch { /* the account exists; the person can subscribe in the settings */ }
+  return { subscribed: false };
+}
+
 export { emailField };
 
 const googleStartSchema = z.strictObject({ redirectUri: z.string().regex(DESKTOP_REDIRECT_RE), state: z.string().regex(STATE_RE), nonce: z.string().regex(STATE_RE), codeChallenge: z.string().regex(CHALLENGE_RE) });
 const googleExchangeSchema = z.strictObject({ code: z.string().min(10).max(2048), codeVerifier: z.string().regex(VERIFIER_RE), redirectUri: z.string().regex(DESKTOP_REDIRECT_RE), nonce: z.string().regex(STATE_RE), deviceLabel: deviceLabel.optional() });
 
-export function authRoutes(auth: AuthService, config: Config, verification: VerificationService, google?: { oidc: GoogleOidc; auth: GoogleAuth }): Router {
+export function authRoutes(auth: AuthService, config: Config, verification: VerificationService, google?: { oidc: GoogleOidc; auth: GoogleAuth }, newsletter?: NewsletterService, security?: SecurityService): Router {
   const r = Router();
   const HOUR = 3_600_000; const QUARTER = 900_000;
 
   r.post('/register', limiter(config.rateLimit.register, HOUR), async (req, res, next) => {
     try {
       const body = parseBody(registerSchema, req, { moderate: ['displayName'] });
-      const result = await auth.register(body, clientInfo(req));
-      res.status(201).json({ ...result, emailVerification: await registrationVerification(verification, result.user.petaliId) });
+      const { newsletter: wantsNewsletter, newsletterConsentTextVersion, ...accountBody } = body;
+      const result = await auth.register(accountBody, clientInfo(req));
+      if (security) await security.recordRegistrationDevice(result.user.petaliId, clientInfo(req), accountBody.deviceLabel ?? null);
+      // The newsletter is recorded ONLY when the person ticked the (unticked-by-default) box. A failure here never fails the registration: the answer says what happened.
+      const newsletterState = await recordRegistrationNewsletter(newsletter, verification, result.user.petaliId, wantsNewsletter, newsletterConsentTextVersion);
+      res.status(201).json({ ...result, emailVerification: await registrationVerification(verification, result.user.petaliId), newsletter: { subscribed: newsletterState.subscribed } });
     } catch (err) { next(err); }
   });
 
@@ -56,10 +70,25 @@ export function authRoutes(auth: AuthService, config: Config, verification: Veri
     try { parseBody(z.strictObject({}), req); await verification.resend((req.auth as { userId: string }).userId); res.json({ sent: true }); } catch (err) { next(err); }
   });
 
+  // A new confirmation link for someone whose link expired and who is not signed in here (the link itself is the proof). Same answer for every outcome.
+  r.post('/resend-verification-by-link', limiter(config.rateLimit.sensitive, QUARTER), async (req, res, next) => {
+    try { res.json(await verification.resendFromToken(parseBody(verifySchema, req).token)); } catch (err) { next(err); }
+  });
+
+  // Step 2 of a sign-in that asked for a code (email two-factor). The code is the credential: no sign-in is needed.
+  const codeSchema = z.strictObject({ challengeId: z.string().min(30).max(40), code: z.string().trim().min(6).max(12) });
+  const resendSchema = z.strictObject({ challengeId: z.string().min(30).max(40) });
+  r.post('/login/verify-code', limiter(config.rateLimit.login, QUARTER), async (req, res, next) => {
+    try { if (!security) throw new AppError(404, 'route_not_found', 'No such endpoint.'); const b = parseBody(codeSchema, req); res.json(await security.verifyLogin({ challengeId: b.challengeId, code: b.code }, clientInfo(req))); } catch (err) { next(err); }
+  });
+  r.post('/login/resend-code', limiter(config.rateLimit.sensitive, QUARTER), async (req, res, next) => {
+    try { if (!security) throw new AppError(404, 'route_not_found', 'No such endpoint.'); res.json(await security.resendLogin(parseBody(resendSchema, req).challengeId)); } catch (err) { next(err); }
+  });
+
   r.post('/login', limiter(config.rateLimit.login, QUARTER), async (req, res, next) => {
     try {
       const body = parseBody(loginSchema, req);
-      res.json(await auth.login(body, clientInfo(req)));
+      res.json(security ? await security.login(body, clientInfo(req)) : await auth.login(body, clientInfo(req)));
     } catch (err) { next(err); }
   });
 

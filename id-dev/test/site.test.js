@@ -1,3 +1,4 @@
+import './helpers/inline-assets.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -100,8 +101,8 @@ describe('Netlify routing (simulated with Netlify\'s documented rule semantics)'
     const app = read('id/js/app.js'); assert.match(app, /url\.pathname === BASE\) \{ history\.replaceState\(\{\}, '', `\$\{BASE\}\/\$\{url\.search\}`\)/); assert.ok(!/location\.(replace|assign|href\s*=)\([^)]*\/id/.test(app), 'no full-page navigation to /id');
   });
   it('CSP: scripts only from self, no inline script, framing denied, requests only to self', () => {
-    const csp = toml.headers.find((x) => x.for === '/id/*').values['Content-Security-Policy'];
-    assert.match(csp, /script-src 'self'(;|$)/); assert.ok(!/unsafe-inline|unsafe-eval/.test(csp.split('style-src')[0])); assert.match(csp, /connect-src 'self'/); assert.match(csp, /frame-ancestors 'none'/);
+    const csp = toml.headers.find((x) => x.for === '/*').values['Content-Security-Policy'];
+    assert.match(csp, /script-src 'self'(;|$)/); assert.ok(!/unsafe-inline|unsafe-eval/.test(csp)); assert.match(csp, /connect-src 'self'/); assert.match(csp, /frame-ancestors 'none'/);
     assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>[^<]/.test(read('id/index.html')), 'index.html has no inline script');
   });
 });
@@ -145,7 +146,7 @@ describe('site rules', () => {
     for (const f of walk(join(ROOT, 'id/js'))) { const t = readFileSync(f, 'utf8'); for (const m2 of t.matchAll(/(localStorage|sessionStorage)\.(setItem|getItem)\(([^)]*)\)/g)) assert.match(m2[3], /THEME_KEY|petali-id-theme|petali-id-schedule/, `${relative(ROOT, f)}: ${m2[0]}`); }
   });
   it('vendored desktop modules are exactly what the desktop sources produce', () => {
-    const tool = join(ROOT, '..', 'app-and-cloud', 'tools', 'sync-web-shared.js'); if (!existsSync(tool)) return;
+    const tool = join(ROOT, '..', 'app', 'tools', 'sync-web-shared.js'); if (!existsSync(tool)) return;
     const r = spawnSync('node', [tool, '--check'], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr);
   });
 });
@@ -156,12 +157,12 @@ describe('visual identity (Petali desktop design system)', () => {
   const NIGHT = ['#e5f0ea', '#a9bdb7', '#9fd9b6', '#81c79f', '#244e4b', 'rgba(16,41,54,.48)', 'rgba(201,231,223,.14)', '#e8b04a', '#ef6f6a', '#12303a', '#0c203c', '#153d52', '#1c433c'];
   it('uses the desktop app\'s colour tokens for day and night', () => { for (const t of [...DAY, ...NIGHT]) assert.ok(css.includes(t), `token ${t} missing from app.css`); });
   it('those tokens really are the desktop\'s (checked against renderer/index.html when it is next to this project)', () => {
-    const f = join(ROOT, '..', 'app-and-cloud', 'renderer', 'index.html'); if (!existsSync(f)) return;
+    const f = join(ROOT, '..', 'app', 'renderer', 'index.html'); if (!existsSync(f)) return;
     const desktop = readFileSync(f, 'utf8').replace(/\s+/g, '').toLowerCase();
     for (const t of [...DAY, ...NIGHT]) assert.ok(desktop.includes(t.toLowerCase().replace(/\s+/g, '')), `${t} is not a desktop token`);
   });
   it('uses the desktop typography (Manrope + DM Mono) and loads exactly those fonts', () => {
-    assert.match(css, /--sans:Manrope/); assert.match(css, /--mono:'DM Mono'/); const html = read('id/index.html'); assert.ok(html.includes('family=Manrope') && html.includes('family=DM+Mono')); assert.ok(!/Fraunces|Work\+Sans|Work Sans/.test(css + html));
+    assert.match(css, /--sans:Manrope/); assert.match(css, /--mono:'DM Mono'/); const html = read('id/index.html'); assert.ok(html.includes('href="/fonts/fonts.css"') && !/fonts\.(googleapis|gstatic)/.test(html)); assert.ok(!/Fraunces|Work\+Sans|Work Sans/.test(css + html));
   });
   it('card, button and segmented-control geometry follow the desktop (20px cards, 13px buttons, 10px segments, blurred surfaces)', () => {
     assert.match(css, /\.card\{[^}]*border-radius:20px/); assert.match(css, /\.btn\{[^}]*border-radius:13px/); assert.match(css, /\.seg-b\{[^}]*border-radius:10px/); assert.match(css, /backdrop-filter:blur\(14px\)/);

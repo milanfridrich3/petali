@@ -73,8 +73,11 @@ export function createApi({ fetchImpl = (...a) => fetch(...a), base = '/id/api',
     patch: (path, body, opts) => request('PATCH', path, { ...opts, body }),
     put: (path, body, opts) => request('PUT', path, { ...opts, body }),
     del: (path, opts) => request('DELETE', path, opts),
-    async login(email, password) { return setSession(await raw('POST', '/v1/web/session/login', { body: { email, password } })); },
-    async register(email, password, displayName) { return setSession(await raw('POST', '/v1/web/session/register', { body: { email, password, ...(displayName ? { displayName } : {}) } })); },
+    // With email two-factor on, the password step answers { twoFactorRequired, challenge } and sets NO session; the code step (loginCode) then does.
+    async login(email, password) { const r = await raw('POST', '/v1/web/session/login', { body: { email, password } }); return r && r.twoFactorRequired ? r : setSession(r); },
+    async loginCode(challengeId, code) { return setSession(await raw('POST', '/v1/web/session/login/verify-code', { body: { challengeId, code } })); },
+    async loginCodeResend(challengeId) { return raw('POST', '/v1/web/session/login/resend-code', { body: { challengeId } }); },
+    async register(email, password, displayName, dateOfBirth, newsletter) { return setSession(await raw('POST', '/v1/web/session/register', { body: { email, password, ...(displayName ? { displayName } : {}), ...(dateOfBirth ? { dateOfBirth } : {}), ...(newsletter && newsletter.subscribe === true ? { newsletter: true, newsletterConsentTextVersion: newsletter.version } : {}) } })); },
     // Continue with Google: asks the server for the Google URL (the server keeps state, nonce and the PKCE verifier in a short-lived HttpOnly cookie).
     async googleStart(next) { return raw('POST', '/v1/web/google/start', { body: next ? { next } : {} }); },
     refresh,

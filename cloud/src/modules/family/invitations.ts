@@ -1,3 +1,4 @@
+import type { ConsentService } from '../consent/service';
 import type { Pool, PoolClient } from 'pg';
 import type { Config } from '../../config/env';
 import { isUniqueViolation, withTransaction } from '../../db/pool';
@@ -31,7 +32,8 @@ type InviteRow = {
 };
 export type Delivery = 'sent' | 'not_configured' | 'delivery_failed' | 'not_applicable';
 
-export function createInvitationService(deps: { pool: Pool; config: Config; family: FamilyService; mailer: Mailer; log: Logger; now?: () => number }) {
+export function createInvitationService(deps: { pool: Pool; config: Config; family: FamilyService; consent: ConsentService; mailer: Mailer; log: Logger; now?: () => number }) {
+  const consentSvc = deps.consent;
   const { pool, config, family, mailer, log } = deps;
   const now = deps.now ?? Date.now;
   const lock = (tx: PoolClient, key: string) => tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
@@ -218,6 +220,7 @@ export function createInvitationService(deps: { pool: Pool; config: Config; fami
       if (user.deletion_requested_at) throw forbidden('account_pending_deletion', 'An account with a pending deletion request cannot join a family. Cancel the deletion request first.');
       if ((await tx.query('SELECT 1 FROM family_members WHERE user_id = $1', [userId])).rowCount) throw conflict('already_in_family', 'You are already in a family. Leave it first to join another.');
       if (!isRole(inv.role)) throw conflict('invitation_invalid', 'This invitation is no longer valid.');
+      if (isAdministratorRole(inv.role) && !(await consentSvc.classifyIn(tx, userId)).canAdministerFamily) throw forbidden('not_an_adult_account', 'A child or teen account cannot join a family as a parent.');
       const members = (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM family_members WHERE family_id = $1', [inv.family_id])).rows[0]?.n ?? 0;
       if (members >= config.family.maxMembers) throw conflict('family_full', 'This family is full.');
       await tx.query('INSERT INTO family_members (family_id, user_id, role, invited_by) VALUES ($1,$2,$3,$4)', [inv.family_id, userId, inv.role, inv.invited_by]);

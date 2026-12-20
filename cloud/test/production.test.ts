@@ -29,12 +29,12 @@ describe('production behaviour: /health, CORS, safe errors, rate limit, logs', (
   before(async () => { env = await createTestEnv({ CORS_PREVIEW_ORIGINS: 'https://deploy-preview-7--petali.netlify.app', RATE_LIMIT_GENERAL_MAX: '12' }); });
   after(async () => { await env.close(); });
 
-  it('GET /health is public, succeeds, reports only the service name and version, and exposes no environment, path or database detail', async () => {
+  it('GET /health is public, succeeds, answers only status ok (no service name, no version) and exposes no environment, path or database detail', async () => {
     const r = await env.call('GET', '/health');
-    assert.equal(r.status, 200); assert.deepEqual(Object.keys(r.json).sort(), ['service', 'serviceVersion', 'status']); assert.equal(r.json.status, 'ok'); assert.equal(r.json.serviceVersion, '1.6.0');
+    assert.equal(r.status, 200); assert.deepEqual(r.json, { status: 'ok' });
     assert.ok(!/postgres|DATABASE|JWT|secret|\/home|\/app|node_modules|NODE_ENV|schema/i.test(r.text), r.text);
     assert.equal(r.headers.get('cache-control'), 'no-store');
-    const v1 = await env.call('GET', '/v1/health'); assert.equal(v1.status, 200); assert.equal(v1.json.serviceVersion, '1.6.0');
+    const v1 = await env.call('GET', '/v1/health'); assert.equal(v1.status, 200); assert.deepEqual(v1.json, { status: 'ok' });
   });
 
   it('CORS: the production site and a listed preview origin are allowed; anything else gets no CORS headers; credentials are never allowed', async () => {

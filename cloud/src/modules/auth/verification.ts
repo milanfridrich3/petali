@@ -1,5 +1,5 @@
 import type { RequestHandler } from 'express';
-import { SignJWT, jwtVerify, errors as joseErrors } from 'jose';
+import { SignJWT, decodeJwt, jwtVerify, errors as joseErrors } from 'jose';
 import type { Pool } from 'pg';
 import type { Config } from '../../config/env';
 import { verificationEmail } from '../../lib/email-templates';
@@ -37,7 +37,8 @@ export function createVerificationService(deps: { pool: Pool; config: Config; ma
     try {
       const token = await issue(u);
       const link = `${cfg.verifyBaseUrl}/id/verify?token=${encodeURIComponent(token)}`;
-      await mailer.send({ to: u.email, ...verificationEmail({ displayName: u.display_name, link, ttlHours: Math.round(cfg.verifyTtlMs / 3_600_000) }) });
+      const st = await pool.query<{ settings: { language?: string | null } | null }>('SELECT settings FROM account_settings WHERE user_id = $1', [u.id]);
+      await mailer.send({ to: u.email, ...verificationEmail({ displayName: u.display_name, link, ttlHours: Math.round(cfg.verifyTtlMs / 3_600_000), lang: st.rows[0]?.settings?.language ?? null }) });
       lastSent.set(u.id, now());
       return { sent: true };
     } catch (err) {
@@ -83,6 +84,23 @@ export function createVerificationService(deps: { pool: Pool; config: Config; ma
     }
   }
 
+  // The link itself proves the person had the email: an EXPIRED but authentic link may ask for a new one without signing in. The answer is always the same
+  // ({ requested: true }) whether the account exists, is already verified, or the cooldown applies, so this cannot be used to probe accounts.
+  async function resendFromToken(token: string): Promise<{ requested: true }> {
+    try {
+      const unverified = decodeJwt(token); const iat = typeof unverified.iat === 'number' ? unverified.iat : 0;
+      const claims = (await jwtVerify(token, key, { audience: AUDIENCE, issuer: config.jwtIssuer, algorithms: ['HS256'], currentDate: new Date(iat * 1000) })).payload;   // signature, issuer, audience; expiry judged at issue time
+      if (claims['purpose'] === 'verify-email' && typeof claims.sub === 'string') {
+        const u = await userRow(claims.sub);
+        if (u && !u.email_verified_at && u.email_normalized === claims['em']) {
+          const prev = lastSent.get(u.id);
+          if (prev === undefined || now() - prev >= RESEND_COOLDOWN_MS) await sendFor(u);
+        }
+      }
+    } catch { /* an invalid token gets the same answer */ }
+    return { requested: true };
+  }
+
   async function userRowByPetaliId(petaliId: string) {
     const r = await pool.query<UserForMail & { email_verified_at: Date | null; created_at: Date }>('SELECT id, email, email_normalized, display_name, email_verified_at, created_at FROM users WHERE petali_id = $1', [petaliId]);
     return r.rows[0] ?? null;
@@ -103,6 +121,6 @@ export function createVerificationService(deps: { pool: Pool; config: Config; ma
     } catch (err) { next(err); }
   };
 
-  return { sendFor, verify, resend, gate, forgetVerified: (id: string) => { verifiedCache.delete(id); lastSent.delete(id); }, userRow, userRowByPetaliId, enforced };
+  return { sendFor, verify, resend, resendFromToken, gate, forgetVerified: (id: string) => { verifiedCache.delete(id); lastSent.delete(id); }, userRow, userRowByPetaliId, enforced };
 }
 export type VerificationService = ReturnType<typeof createVerificationService>;

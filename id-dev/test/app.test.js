@@ -1,4 +1,5 @@
 // Drives the REAL app (id/js/app.js) in jsdom against a fake Petali Cloud: routing, auth redirects, every section, offline, logout, isolation.
+import './helpers/inline-assets.js';
 import { JSDOM } from 'jsdom';
 import { IDBFactory } from 'fake-indexeddb';
 import assert from 'node:assert/strict';
@@ -59,7 +60,7 @@ const w = dom.window; const idb = new IDBFactory();
 Object.assign(globalThis, { window: w, document: w.document, location: w.location, history: w.history, Node: w.Node, Element: w.Element, localStorage: w.localStorage, indexedDB: idb, self: globalThis, matchMedia: () => ({ matches: false }), fetch: fakeFetch, scrollTo: () => {} });
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, standalone: false, maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (X11; Linux) jsdom' }, configurable: true });
 w.matchMedia = globalThis.matchMedia; w.scrollTo = () => {}; w.fetch = fakeFetch;
-for (const f of ['plant-visuals', 'plant-species', 'health-text', 'app-categories', 'app-names']) new vm.Script(readFileSync(new URL(`../../id/vendor/${f}.js`, import.meta.url), 'utf8')).runInThisContext();
+for (const f of ['plant-visuals', 'plant-species', 'health-text', 'app-categories', 'app-names', 'registration-flow']) new vm.Script(readFileSync(new URL(`../../id/vendor/${f}.js`, import.meta.url), 'utf8')).runInThisContext();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, what, ms = 4000) { const t = Date.now(); for (;;) { try { const v = fn(); if (v) return v; } catch { /* retry */ } if (Date.now() - t > ms) throw new Error(`timeout: ${what}\n${document.body.textContent.slice(0, 400)}`); await sleep(15); } }
@@ -79,7 +80,7 @@ describe('Petali ID app', () => {
     assert.ok(document.querySelector('form input[type=email]')); assert.equal(document.querySelector('.tabbar').hidden, true, 'no app navigation on the login screen');
   });
   it('the registration view is reachable and keeps the destination', async () => {
-    click(document.querySelector('.switch a')); await waitFor(() => path().startsWith('/id/register'), 'register'); assert.match(path(), /next=%2Fid%2Fcomputers/); assert.ok(document.getElementById('displayName'));
+    click(document.querySelector('.switch a')); await waitFor(() => path().startsWith('/id/register'), 'register'); assert.match(path(), /next=%2Fid%2Fcomputers/); assert.ok(document.getElementById('passwordRepeat'), 'step 1 of the registration wizard'); assert.equal(document.querySelectorAll('.wz-step').length, 3); assert.equal(document.querySelector('.wz-step[aria-current="step"]').textContent.trim(), '1Account');
     go('/id/login?next=%2Fid%2Fcomputers'); await waitFor(() => document.getElementById('email') && !document.getElementById('displayName'), 'login again');
   });
   it('wrong credentials: a clear message, still on the login view, password field cleared', async () => {

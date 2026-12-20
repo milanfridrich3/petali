@@ -266,7 +266,7 @@ describe('refresh tokens and logout', () => {
   });
   it('an idle session expires, and a session never outlives its absolute limit', async () => {
     const a = await env.register();
-    await env.pool.query(`UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = $1`, [a.tokens.sessionId]);
+    await env.pool.query(`UPDATE sessions SET expires_at = now() - interval '1 day' WHERE id = $1`, [a.tokens.sessionId]);
     const r = await env.call('POST', '/v1/auth/refresh', { body: { refreshToken: a.tokens.refreshToken } });
     assert.equal(r.status, 401); assert.equal(r.json.error.code, 'session_expired');
     const b = await env.register();

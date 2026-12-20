@@ -1,4 +1,5 @@
 // Support Petali exists ONLY as the standalone public page /support. Petali ID has no support page (/id/support does not exist) and the page's code is not nested under id/.
+import './helpers/inline-assets.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

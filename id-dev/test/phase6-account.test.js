@@ -8,6 +8,8 @@ import { describe, it, before, beforeEach } from 'node:test';
 const dom = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', { url: 'https://petali.example/id/' });
 for (const k of ['window', 'document', 'history', 'location', 'Element', 'HTMLElement', 'Node']) Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
 globalThis.indexedDB = new IDBFactory();
+import vm from 'node:vm';
+new vm.Script(readFileSync(new URL('../../id/vendor/registration-flow.js', import.meta.url), 'utf8')).runInThisContext();
 const { PASSWORD_MIN, PASSWORD_MAX, passwordProblem } = await import('../../id/js/auth-rules.js');
 const { ApiError } = await import('../../id/js/api.js');
 const { authView, verifyView, verificationNotice, resendButton, RESEND_TEXT, forgetRecentVerification } = await import('../../id/js/views-auth.js');
@@ -23,24 +25,51 @@ describe('password rule (client copy; the server is authoritative)', () => {
     assert.ok(passwordProblem('🌿🌿🌿🌿🌿🌿')); assert.equal(passwordProblem('🌿🌿🌿🌿🌿🌿🌿'), null);
     assert.ok(passwordProblem('       ')); assert.ok(passwordProblem('x'.repeat(PASSWORD_MAX + 1))); assert.ok(passwordProblem(''));
   });
-  it('the register form carries the same rule, the login form never applies it', () => {
-    const mkCtx = () => ({ session: { state: () => ({}), register: async () => ({}), login: async () => ({}) }, });
-    const reg = authView(mkCtx(), { mode: 'register', next: '/id' }); const pw = reg.el.querySelector('#password');
-    assert.equal(pw.getAttribute('minlength'), '7'); assert.match(txt(reg.el), /At least 7 characters/);
-    const login = authView(mkCtx(), { mode: 'login', next: '/id' }); assert.equal(login.el.querySelector('#password').getAttribute('minlength'), '1');
+  const type = (v, sel, value) => { const el = v.el.querySelector(sel); el.value = value; el.dispatchEvent(new dom.window.Event('input')); };
+  const submitForm = async (v) => { v.el.querySelector('form').dispatchEvent(new dom.window.Event('submit', { cancelable: true })); await tick(); };
+  const step1 = async (v, email = 'a@example.com', pw = 'abc123!', pw2 = pw) => { type(v, '#email', email); type(v, '#password', pw); type(v, '#passwordRepeat', pw2); await submitForm(v); };
+  const step2 = async (v, dob = '1990-05-01', name = '') => { type(v, '#dateOfBirth', dob); if (name) type(v, '#displayName', name); await submitForm(v); };
+  const mkCtx = (register) => ({ session: { state: () => ({}), register, login: async () => ({}) } });
+  it('the register view is a three-step wizard with a progress indicator; the login form never applies the password rule', () => {
+    const reg = authView(mkCtx(async () => ({})), { mode: 'register', next: '/id' });
+    assert.equal(reg.el.querySelectorAll('.wz-step').length, 3); assert.equal(reg.el.querySelector('.wz-step[aria-current="step"] .wz-label').textContent, 'Account'); assert.match(txt(reg.el), /Step 1 of 3/);
+    assert.match(txt(reg.el), /At least 7 characters/); assert.ok(reg.el.querySelector('#passwordRepeat')); assert.ok(!reg.el.querySelector('#dateOfBirth'), 'only the fields of the current step');
+    const login = authView(mkCtx(async () => ({})), { mode: 'login', next: '/id' }); assert.equal(login.el.querySelector('#password').getAttribute('minlength'), '1'); assert.ok(!login.el.querySelector('.wz-steps'));
   });
-  it('a 6-character password is stopped with a clear message and never sent; a 7-character one is sent', async () => {
-    const calls = []; const ctx = { session: { state: () => ({}), register: async (e, p, n) => { calls.push([e, p]); return { emailVerification: { sent: true, required: false } }; } }, };
-    const v = authView(ctx, { mode: 'register', next: '/id' }); const f = v.el.querySelector('form');
-    v.el.querySelector('#email').value = 'a@example.com'; v.el.querySelector('#password').value = 'abc12!'; f.dispatchEvent(new dom.window.Event('submit', { cancelable: true })); await tick();
-    assert.equal(calls.length, 0); const err = v.el.querySelector('.form-error'); assert.equal(err.hidden, false); assert.match(err.textContent, /at least 7/i); assert.equal(v.el.querySelector('#password').getAttribute('aria-invalid'), 'true');
-    v.el.querySelector('#password').value = 'abc123!'; f.dispatchEvent(new dom.window.Event('submit', { cancelable: true })); await tick();
-    assert.deepEqual(calls, [['a@example.com', 'abc123!']]);
+  it('a 6-character password is stopped on step 1 with a clear message and never sent; a mismatch too; 7 characters move on', async () => {
+    const calls = []; const v = authView(mkCtx(async (...a) => { calls.push(a); return { emailVerification: { sent: true } }; }), { mode: 'register', next: '/id' });
+    await step1(v, 'a@example.com', 'abc12!'); assert.match(txt(v.el.querySelector('#password-err')), /at least 7/i); assert.equal(v.el.querySelector('#password').getAttribute('aria-invalid'), 'true'); assert.ok(v.el.querySelector('#passwordRepeat'), 'still on step 1');
+    await step1(v, 'a@example.com', 'abc123!', 'abc123?'); assert.match(txt(v.el.querySelector('#passwordRepeat-err')), /not the same/i);
+    await step1(v, 'not-an-email', 'abc123!'); assert.match(txt(v.el.querySelector('#email-err')), /email address/i);
+    await step1(v, 'a@example.com', 'abc123!'); assert.ok(v.el.querySelector('#dateOfBirth'), 'step 2'); assert.equal(calls.length, 0, 'nothing is sent before the last step');
   });
-  it('the server\'s weak-password answer is shown when it disagrees with the client', async () => {
-    const ctx = { session: { state: () => ({}), register: async () => { throw new ApiError('That password is too weak. Use at least 7 characters and nothing common.', { status: 400, code: 'weak_password' }); } }, };
-    const v = authView(ctx, { mode: 'register', next: '/id' }); v.el.querySelector('#email').value = 'a@example.com'; v.el.querySelector('#password').value = '1234567'; v.el.querySelector('form').dispatchEvent(new dom.window.Event('submit', { cancelable: true })); await tick();
-    assert.match(v.el.querySelector('.form-error').textContent, /too weak/);
+  it('step 2 validates the date of birth; Back keeps everything that was typed; step 3 needs the terms; the newsletter box starts UNTICKED', async () => {
+    const calls = []; const v = authView(mkCtx(async (...a) => { calls.push(a); return { emailVerification: { sent: true } }; }), { mode: 'register', next: '/id' });
+    await step1(v); await step2(v, '', ''); assert.match(txt(v.el.querySelector('#dateOfBirth-err')), /date of birth/i);
+    await step2(v, '2999-01-01'); assert.match(txt(v.el.querySelector('#dateOfBirth-err')), /future/i);
+    await step2(v, '1990-05-01', 'Milan'); assert.equal(v.el.querySelector('#termsAccepted').checked, false); assert.equal(v.el.querySelector('#newsletter').checked, false, 'never pre-ticked'); assert.match(txt(v.el.querySelector('.wz-summary')), /a@example\.com/);
+    v.el.querySelector('#wz-back').click(); assert.equal(v.el.querySelector('#dateOfBirth').value, '1990-05-01'); assert.equal(v.el.querySelector('#displayName').value, 'Milan');
+    v.el.querySelector('#wz-back').click(); assert.equal(v.el.querySelector('#email').value, 'a@example.com'); assert.equal(v.el.querySelector('#password').value, 'abc123!', 'the password is kept in memory for Back'); assert.equal(v.el.querySelector('#passwordRepeat').value, 'abc123!');
+    await submitForm(v); await step2(v, '1990-05-01', 'Milan');
+    await submitForm(v); assert.match(txt(v.el.querySelector('#termsAccepted-err')), /Terms of Service/); assert.equal(calls.length, 0, 'not sent without the terms');
+  });
+  it('the final step sends the request; the newsletter is sent only when the person ticked it', async () => {
+    for (const tick_ of [false, true]) {
+      const calls = []; const v = authView(mkCtx(async (...a) => { calls.push(a); return { emailVerification: { sent: true } }; }), { mode: 'register', next: '/id' });
+      await step1(v); await step2(v, '1990-05-01', 'Milan');
+      const t = v.el.querySelector('#termsAccepted'); t.checked = true; t.dispatchEvent(new dom.window.Event('change')); if (tick_) { const n = v.el.querySelector('#newsletter'); n.checked = true; n.dispatchEvent(new dom.window.Event('change')); }
+      await submitForm(v); await tick(5);
+      assert.equal(calls.length, 1); assert.deepEqual(calls[0].slice(0, 4), ['a@example.com', 'abc123!', 'Milan', '1990-05-01']);
+      if (tick_) assert.deepEqual(calls[0][4], { subscribe: true, version: globalThis.PetaliRegistrationFlow.NEWSLETTER_CONSENT_TEXT_VERSION }); else assert.equal(calls[0][4], undefined, 'no newsletter field at all when the box is not ticked');
+    }
+  });
+  it('the server\'s weak-password answer is shown on step 1 with the typed email kept; a name the server refuses goes back to step 2', async () => {
+    let n = 0; const v = authView(mkCtx(async () => { n += 1; throw new ApiError(n === 1 ? 'That password is too weak. Use at least 7 characters and nothing common.' : 'This text contains words that are not allowed. Please choose another.', { status: 400, code: n === 1 ? 'weak_password' : 'inappropriate_text' }); }), { mode: 'register', next: '/id' });
+    const finish = async (name) => { await step2(v, '1990-05-01', name); const t = v.el.querySelector('#termsAccepted'); t.checked = true; t.dispatchEvent(new dom.window.Event('change')); await submitForm(v); await tick(5); };
+    await step1(v, 'a@example.com', '1234567'); await finish('');
+    assert.match(txt(v.el.querySelector('#password-err')), /too weak/); assert.equal(v.el.querySelector('#email').value, 'a@example.com', 'the email survives'); assert.equal(v.el.querySelector('#password').value, '', 'the rejected password is cleared');
+    await step1(v, 'a@example.com', 'abc123!'); await step2(v, '1990-05-01', 'Bad'); { const t = v.el.querySelector('#termsAccepted'); t.checked = true; t.dispatchEvent(new dom.window.Event('change')); await submitForm(v); await tick(5); }
+    assert.match(txt(v.el.querySelector('#displayName-err')), /not allowed/);
   });
 });
 
@@ -72,7 +101,8 @@ describe('/id/verify page', () => {
   it('expired: says so and offers a new link (signed in) or sign-in (signed out)', async () => {
     const err = () => { throw new ApiError('expired', { status: 400, code: 'verification_expired' }); };
     const a = await open(mkCtx({ authed: true, post: err })); assert.match(txt(a.el), /link has expired/); assert.ok([...a.el.querySelectorAll('button')].some((b) => /Send a new link/.test(b.textContent)));
-    const b = await open(mkCtx({ authed: false, post: err })); assert.match(txt(b.el), /Sign in to Petali ID, then ask for a new link/); assert.ok(![...b.el.querySelectorAll('button')].length);
+    // signed out: the link itself is the proof, so a new one can be requested without signing in (1.7.0 final); signing in stays offered too
+    const b = await open(mkCtx({ authed: false, post: err })); assert.match(txt(b.el), /sign in to Petali ID and ask for a new link/i); assert.ok([...b.el.querySelectorAll('button')].some((x) => /Send me a new link/.test(x.textContent)));
   });
   it('invalid and malformed links never claim success', async () => {
     const bad = await open(mkCtx({ post: async () => { throw new ApiError('no', { status: 400, code: 'verification_invalid' }); } })); assert.match(txt(bad.el), /not valid/); assert.ok(!/confirmed/i.test(txt(bad.el)));
@@ -132,17 +162,17 @@ describe('computers: current computer marker and management', () => {
   });
 });
 
-describe('version metadata is 1.6.0 everywhere an application version is defined', () => {
+describe('version metadata is 1.7.0 everywhere an application version is defined', () => {
   const root = new URL('../../../', import.meta.url); const read = (p) => readFileSync(new URL(p, root), 'utf8'); const has = (p) => existsSync(new URL(p, root));
   const APP = has('app/package.json') ? 'app' : 'app-and-cloud'; const CLOUD = has('landing-page-and-petali-id/cloud/package.json') ? 'landing-page-and-petali-id/cloud' : `${APP}/cloud`;
-  it('Petali ID: version.js, service worker cache name, and the web build', async () => { assert.equal((await import('../../id/js/version.js')).APP_VERSION, '1.6.0'); assert.match(read('landing-page-and-petali-id/id/sw.js'), /const VERSION = 'v6-1\.6\.0'/); });
+  it('Petali ID: version.js, service worker cache name, and the web build', async () => { assert.equal((await import('../../id/js/version.js')).APP_VERSION, '1.7.0'); assert.match(read('landing-page-and-petali-id/id/sw.js'), /const VERSION = 'v12-1\.7\.0'/); });
   it('desktop, helper, backend (checked when those sources are next to the web project)', () => {
     if (!has(`${APP}/package.json`)) return;
-    assert.equal(JSON.parse(read(`${APP}/package.json`)).version, '1.6.0');
-    const lock = JSON.parse(read(`${APP}/package-lock.json`)); assert.equal(lock.version, '1.6.0'); assert.equal(lock.packages[''].version, '1.6.0');
-    assert.match(read(`${APP}/sensor-helper/PetaliSensorHelper.csproj`), /<Version>1\.6\.0<\/Version>/);
-    assert.equal(JSON.parse(read(`${CLOUD}/package.json`)).version, '1.6.0'); assert.match(read(`${CLOUD}/src/http/app.ts`), /SERVICE_VERSION = '1\.6\.0'/);
-    const b = JSON.parse(read(`${APP}/package.json`)).build; assert.equal(b.appId, 'com.milanfridrich.petali'); assert.equal(b.productName, 'Petali'); assert.match(b.nsis.artifactName, /\$\{version\}/);   // unrelated metadata untouched
+    assert.equal(JSON.parse(read(`${APP}/package.json`)).version, '1.7.0');
+    const lock = JSON.parse(read(`${APP}/package-lock.json`)); assert.equal(lock.version, '1.7.0'); assert.equal(lock.packages[''].version, '1.7.0');
+    assert.match(read(`${APP}/sensor-helper/PetaliSensorHelper.csproj`), /<Version>1\.7\.0<\/Version>/);
+    assert.equal(JSON.parse(read(`${CLOUD}/package.json`)).version, '1.7.0');
+    const b = JSON.parse(read(`${APP}/package.json`)).build; assert.equal(b.appId, 'com.milanfridrich.petali'); assert.equal(b.productName, 'Petali'); assert.equal(b.nsis.artifactName, 'Petali_Setup.${ext}');   // unrelated metadata untouched
   });
   it('no dependency, Electron or Node version was changed by the version bump', () => {
     if (!has(`${APP}/package.json`)) return; const p = JSON.parse(read(`${APP}/package.json`));

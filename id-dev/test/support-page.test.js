@@ -1,4 +1,5 @@
 // The standalone public Support page (support.html + support-page.js) and the marketing-site changes (Lite download, Support navigation).
+import './helpers/inline-assets.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

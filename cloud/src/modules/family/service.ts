@@ -1,3 +1,4 @@
+import type { ConsentService } from '../consent/service';
 import type { Pool, PoolClient } from 'pg';
 import type { Config } from '../../config/env';
 import { isUniqueViolation, withTransaction } from '../../db/pool';
@@ -20,7 +21,8 @@ export const AUDIT_PAGE = 50;
 //     rows, so two concurrent operations (remove + promote, leave + transfer) cannot both succeed on stale state,
 //   * a sensitive change and its audit record commit together,
 //   * the database refuses a family without an owner as a last line of defence (see migration 0005).
-export function createFamilyService(deps: { pool: Pool; config: Config; now?: () => number }) {
+export function createFamilyService(deps: { pool: Pool; config: Config; consent: ConsentService; now?: () => number }) {
+  const consentSvc = deps.consent;
   const { pool, config } = deps;
   const now = deps.now ?? Date.now;
   const lock = (tx: PoolClient, key: string) => tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
@@ -71,6 +73,7 @@ export function createFamilyService(deps: { pool: Pool; config: Config; now?: ()
         const u = (await tx.query<{ deletion_requested_at: Date | null }>('SELECT deletion_requested_at FROM users WHERE id = $1 FOR SHARE', [userId])).rows[0];
         if (!u) throw forbidden('account_missing', 'This account no longer exists.');
         if (u.deletion_requested_at) throw forbidden('account_pending_deletion', 'An account with a pending deletion request cannot create a family. Cancel the deletion request first.');
+        if (!(await consentSvc.classifyIn(tx, userId)).canAdministerFamily) throw forbidden('not_an_adult_account', 'Only an adult account can create a family. A child or teen account can join one by invitation.');
         if ((await tx.query('SELECT 1 FROM family_members WHERE user_id = $1', [userId])).rowCount) throw conflict('already_in_family', 'You are already in a family. Leave it first to create another.');
         const f = (await tx.query<{ id: string }>('INSERT INTO families (name, settings, created_by) VALUES ($1, $2, $3) RETURNING id', [name, JSON.stringify(normalizeSettings(null)), userId])).rows[0] as { id: string };
         await tx.query(`INSERT INTO family_members (family_id, user_id, role, is_owner) VALUES ($1, $2, 'parent', true)`, [f.id, userId]);
@@ -181,6 +184,7 @@ export function createFamilyService(deps: { pool: Pool; config: Config; now?: ()
       if (target.role === role) return { memberId: target.member_id, role, changed: false };
       // Promoting to an administrator role also needs to be allowed to appoint one: only the owner appoints or demotes parents.
       if ((isAdministratorRole(role) || isAdministratorRole(target.role)) && !m.isOwner) throw forbidden('owner_required', 'Only the family owner can appoint or demote a parent.');
+      if (isAdministratorRole(role) && !(await consentSvc.classifyIn(tx, target.user_id)).canAdministerFamily) throw forbidden('not_an_adult_account', 'A child or teen account cannot be made a parent.');
       await tx.query('UPDATE family_members SET role = $2 WHERE id = $1', [target.member_id, role]);
       await tx.query('DELETE FROM family_member_permissions WHERE member_id = $1', [target.member_id]);       // a new role starts from that role's defaults
       await audit(tx, m.familyId, 'role_changed', userId, target.user_id, { from: target.role, to: role }, client);

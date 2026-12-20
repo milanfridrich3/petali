@@ -1,0 +1,91 @@
+:root{
+    --bg-a:#e7f3ea;
+    --bg-b:#f6f2e0;
+    --ink:#1d3328;
+    --ink-soft:#5c7267;
+    --leaf:#3f9c6d;
+    --leaf-dark:#2c7a52;
+    --leaf-pale:#dcefe1;
+    --amber:#c98a3f;
+    --amber-pale:#f3e3c6;
+    --wilt:#a85a37;
+    --wilt-pale:#f0dcd0;
+    --card:#fbfaf3;
+    --card-border: rgba(29,51,40,0.09);
+    --shadow: 0 14px 34px rgba(29,51,40,0.08);
+    --radius:16px;
+    --serif:"Fraunces", serif;
+    --sans:"Work Sans", sans-serif;
+    --mono:"JetBrains Mono", monospace;
+    --beta:#3b6fd6;
+    --beta-pale:#e4ecfb;}
+*{box-sizing:border-box;}
+html{scroll-behavior:smooth;}
+body{
+    margin:0;
+    color:var(--ink);
+    font-family:var(--sans);
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+    background:
+      radial-gradient(1100px 520px at 12% -8%, var(--bg-a), transparent 60%),
+      radial-gradient(900px 480px at 100% 0%, var(--bg-b), transparent 55%),
+      #f4f1e4;
+    min-height:100vh;}
+h1,h2,h3{font-family:var(--serif);font-weight:600;margin:0 0 0.4em;letter-spacing:-0.01em;color:var(--ink);}
+a{color:inherit;}
+.wrap{max-width:640px;margin:0 auto;padding:0 24px;}
+header.site{padding:26px 0;}
+.logo{font-family:var(--sans);font-weight:800;font-size:1.15rem;display:flex;align-items:center;gap:9px;color:var(--ink);text-decoration:none;}
+.mark{width:34px;height:34px;border-radius:10px;overflow:hidden;display:block;flex:0 0 auto;box-shadow:0 4px 12px rgba(29,51,40,0.16);}
+.mark img{width:100%;height:100%;display:block;}
+.beta-tag{
+    font-family:var(--sans);font-size:0.6rem;font-weight:800;letter-spacing:0.05em;
+    color:#fff;background:var(--beta);border-radius:100px;
+    padding:3px 8px;margin-left:2px;text-transform:uppercase;vertical-align:2px;}
+.back-link{font-family:var(--mono);font-size:0.78rem;color:var(--ink-soft);text-decoration:none;display:inline-flex;align-items:center;gap:6px;margin-bottom:6px;}
+.back-link:hover{color:var(--ink);}
+main{padding:18px 0 90px;}
+.intro{margin-bottom:34px;}
+.intro .eyebrow{font-family:var(--mono);font-size:0.74rem;letter-spacing:0.14em;text-transform:uppercase;color:var(--leaf-dark);display:block;margin-bottom:10px;}
+.intro h1{font-size:clamp(1.7rem,4vw,2.2rem);}
+.intro p{color:var(--ink-soft);font-size:1rem;max-width:52ch;}
+.card{
+    background:var(--card);border:1px solid var(--card-border);border-radius:22px;
+    padding:32px;box-shadow:var(--shadow);}
+.btn{
+    font-family:var(--sans);font-weight:700;font-size:0.92rem;
+    background:var(--leaf-dark);color:#fff;border:none;border-radius:100px;
+    padding:13px 26px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;
+    transition:transform .15s ease, box-shadow .15s ease;width:100%;justify-content:center;}
+.btn:hover{transform:translateY(-1px);box-shadow:0 10px 22px rgba(44,122,82,0.28);}
+.btn:disabled{opacity:0.6;cursor:default;transform:none;box-shadow:none;}
+footer{margin-top:28px;text-align:center;font-family:var(--mono);font-size:0.76rem;color:var(--ink-soft);}
+footer a{color:var(--leaf-dark);text-decoration:none;}
+.u1{margin:12px 0 0 !important;font-size:13px !important;opacity:.8 !important}
+.u2{display:inline-flex !important;width:auto !important}
+
+/* ---- legal documents: additions to the Feedback page's styles, using its tokens ---- */
+html{scroll-padding-top:20px}:root{color-scheme:only light}:focus-visible{outline:2px solid var(--leaf-dark);outline-offset:3px}
+.legal-intro{margin-bottom:22px}.legal-intro .meta{font-family:var(--mono);font-size:.78rem;color:var(--ink-soft);margin:0}.legal-intro p{max-width:none}
+.toc{background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);padding:16px 22px;margin:0 0 18px;box-shadow:var(--shadow)}
+.toc summary{cursor:pointer;font-weight:700;font-size:.95rem}.toc ol{margin:12px 0 0;padding-left:0;list-style:none}.toc li{margin:5px 0;font-size:.9rem}.toc a{color:var(--leaf-dark);text-decoration:none}.toc a:hover{text-decoration:underline}
+article .card{scroll-margin-top:20px}article .card+.card{margin-top:16px}
+.card h2{font-size:clamp(1.2rem,2.4vw,1.4rem);line-height:1.2;margin-bottom:.6em}.card h3{font-size:1.08rem;margin-top:1.2em}
+.card p{margin:0 0 1em}.card p:last-child,.card ul:last-child{margin-bottom:0}.card ul{padding-left:1.25em;margin:0 0 1em}.card li{margin:.35em 0}.card a{color:var(--leaf-dark);overflow-wrap:anywhere}
+code{font:.88em var(--mono);background:rgba(29,51,40,0.07);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere}
+.tbl{overflow-x:auto;margin:14px 0;border:1px solid var(--card-border);border-radius:12px;background:#fff}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:460px}th,td{border-bottom:1px solid var(--card-border);padding:10px 14px;text-align:left;vertical-align:top}th{background:var(--leaf-pale);font-weight:700}tr:last-child td{border-bottom:0}
+.related{margin:26px 0 0;display:flex;gap:10px;flex-wrap:wrap}.related .btn{width:auto;text-decoration:none;font-size:.86rem;padding:11px 20px}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--card-border)}.btn.ghost:hover{border-color:var(--leaf-dark);box-shadow:none}
+/* sections are numbered by the generator (see sections()): one number, tabular so 9 and 10 line up */
+.sec-num{display:inline-block;min-width:1.9em;color:var(--leaf-dark);font-variant-numeric:tabular-nums}.card h2 .sec-num{min-width:0;margin-right:.3em}
+/* footer: the page's own sans-serif, left-aligned with the content column, one hairline above, links and the copyright line on one row (stacked on a phone) */
+footer{margin:40px 0 0;padding:0 0 52px;text-align:left;font-family:var(--sans);font-size:.86rem;line-height:1.6;color:var(--ink-soft)}
+footer .foot-in{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;justify-content:space-between;border-top:1px solid var(--card-border);padding-top:22px}
+footer nav{display:flex;flex-wrap:wrap;gap:6px 20px}footer p{margin:0}
+footer a{color:var(--ink);font-weight:600;text-decoration:none}footer a:hover,footer a:focus-visible{color:var(--leaf-dark);text-decoration:underline;text-underline-offset:3px}footer a[aria-current="page"]{color:var(--leaf-dark)}
+footer p a{color:var(--ink-soft)}
+@media (max-width:620px){footer .foot-in{flex-direction:column;align-items:flex-start}}
+@media (max-width:620px){.wrap{padding:0 16px}.card{padding:22px 18px;border-radius:18px}.related .btn{flex:1 1 auto}}
+@media print{header.site,.toc,.related,footer{display:none}body{background:#fff}.card{box-shadow:none;border:0;padding:0}}

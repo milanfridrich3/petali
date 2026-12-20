@@ -1,3 +1,4 @@
+import './helpers/inline-assets.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createApi, ApiError } from '../../id/js/api.js';
